@@ -1,5 +1,7 @@
+# Build context for the multi-stage Dockerfile: sources only.
 *
-!target/*-runner
-!target/*-runner.jar
-!target/lib/*
-!target/quarkus-app/*
+!mvnw
+!.mvn/
+!pom.xml
+!src/
+src/test/

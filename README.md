@@ -1,88 +1,45 @@
 # storekeeper-api
 
-This project uses Quarkus, the Supersonic Subatomic Java Framework.
+Backend for Storekeeper: Quarkus 3.40 LTS (JVM mode), Java 21, PostgreSQL, Flyway.
+The React PWA lives in a separate repository (`storekeeper-light`).
 
-If you want to learn more about Quarkus, please visit its website: <https://quarkus.io/>.
+You need JDK 21 and Docker running (dev mode and tests start PostgreSQL in Docker via Dev Services).
+Maven is not needed; use the wrapper.
 
-## Running the application in dev mode
+## Run in dev mode
 
-You can run your application in dev mode that enables live coding using:
-
-```shell script
-./mvnw quarkus:dev
+```shell
+./mvnw quarkus:dev        # Windows: mvnw.cmd quarkus:dev
 ```
 
-> **_NOTE:_**  Quarkus now ships with a Dev UI, which is available in dev mode only at <http://localhost:8080/q/dev/>.
+- http://localhost:8080/healthz (also `/healthz/live` and `/healthz/ready`)
+- http://localhost:8080/v1/version
 
-## Packaging and running the application
+## Run the tests
 
-The application can be packaged using:
-
-```shell script
-./mvnw package
+```shell
+./mvnw test
+./mvnw test -Dtest=SchemaMigrationTest    # one test class
 ```
 
-It produces the `quarkus-run.jar` file in the `target/quarkus-app/` directory.
-Be aware that it’s not an _über-jar_ as the dependencies are copied into the `target/quarkus-app/lib/` directory.
+## Environment variables
 
-The application is now runnable using `java -jar target/quarkus-app/quarkus-run.jar`.
+| Variable | Default | Notes |
+|---|---|---|
+| `PORT` | `8080` | HTTP port |
+| `LOG_LEVEL` | `INFO` | root log level |
+| `QUARKUS_DATASOURCE_JDBC_URL` | prod: `jdbc:postgresql://localhost:5432/storekeeper` | dev/test: unset, so Dev Services runs |
+| `QUARKUS_DATASOURCE_USERNAME` | prod: `storekeeper` | |
+| `QUARKUS_DATASOURCE_PASSWORD` | none | never commit it |
+| `JAVA_OPTS_APPEND` | `-Xmx256m ...` (Docker image) | heap sized for a 512 MB container |
 
-If you want to build an _über-jar_, execute the following command:
+Profiles: `dev` and `test` use Dev Services; `prod` (the packaged app) has no Dev Services and takes the database from the environment.
+Flyway applies `src/main/resources/db/migration` at startup.
 
-```shell script
-./mvnw package -Dquarkus.package.jar.type=uber-jar
+## Build
+
+```shell
+./mvnw package                            # target/quarkus-app (fast-jar)
+java -Xmx256m -jar target/quarkus-app/quarkus-run.jar
+docker build -t storekeeper-api .         # multi-stage image, does not run tests
 ```
-
-The application, packaged as an _über-jar_, is now runnable using `java -jar target/*-runner.jar`.
-
-## Creating a native executable
-
-You can create a native executable using:
-
-```shell script
-./mvnw package -Dnative
-```
-
-Or, if you don't have GraalVM installed, you can run the native executable build in a container using:
-
-```shell script
-./mvnw package -Dnative -Dquarkus.native.container-build=true
-```
-
-You can then execute your native executable with: `./target/storekeeper-api-1.0.0-SNAPSHOT-runner`
-
-If you want to learn more about building native executables, please consult <https://quarkus.io/guides/maven-tooling>.
-
-## Related Guides
-
-- Flyway ([guide](https://quarkus.io/guides/flyway)): Handle your database schema migrations
-- JDBC Driver - PostgreSQL ([guide](https://quarkus.io/guides/datasource)): Connect to the PostgreSQL database via JDBC
-- SmallRye Health ([guide](https://quarkus.io/guides/smallrye-health)): Monitor service health
-- Hibernate ORM with Panache ([guide](https://quarkus.io/guides/hibernate-orm-panache)): Simplified JPA/Hibernate data access layer with active record and repository patterns
-- Micrometer metrics ([guide](https://quarkus.io/guides/micrometer)): Instrument the runtime and your application with dimensional metrics using Micrometer.
-- REST ([guide](https://quarkus.io/guides/rest)): Build RESTful web services and APIs using Jakarta REST (formerly JAX-RS)
-- REST Jackson ([guide](https://quarkus.io/guides/rest#json-serialisation)): Jackson serialization support for Quarkus REST. This extension is not compatible with the quarkus-resteasy extension, or any of the extensions that depend on it
-
-## Provided Code
-
-### Hibernate ORM
-
-Create your first JPA entity
-
-[Related guide section...](https://quarkus.io/guides/hibernate-orm)
-
-
-[Related Hibernate with Panache section...](https://quarkus.io/guides/hibernate-orm-panache)
-
-
-### REST
-
-Easily start your REST Web Services
-
-[Related guide section...](https://quarkus.io/guides/getting-started-reactive#reactive-jax-rs-resources)
-
-### SmallRye Health
-
-Monitor your application's health using SmallRye Health
-
-[Related guide section...](https://quarkus.io/guides/smallrye-health)
