@@ -79,8 +79,13 @@ public final class AuthApi {
         }
     }
 
+    /** A device and the users of the caller's shops who signed in on it (latest first). */
     @JsonInclude(JsonInclude.Include.ALWAYS)
-    public record Device(String id, String userId, String userName, String role, String shopId, String name,
-            long registeredAt, Long lastSeenAt, Long revokedAt) {
+    public record Device(String id, String name, long registeredAt, Long lastSeenAt, Long revokedAt,
+            List<DeviceUser> users) {
+    }
+
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    public record DeviceUser(String userId, String userName, String role, long lastLoginAt) {
     }
 }

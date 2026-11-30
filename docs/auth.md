@@ -20,9 +20,12 @@ errors are `{"error": "<code>"}`; times are epoch milliseconds.
   **Rate limits** (in the database): 60 attempts per IP and 10 per phone every 15 minutes,
   on login, register, change-pin and recover. Unknown phone, wrong PIN and locked user get the
   same `401 invalid_credentials`.
-- **Devices**: the first sign-in on a device id registers it to that user. The owner lists and
-  revokes devices of their shops. A revoked device cannot refresh (at once) and its access token
-  ends within 15 minutes; it cannot sign in again under the same device id.
+- **Devices** belong to the shop, not one person: a shared till phone is normal. The first sign-in
+  on a device id registers it; every user who signs in on it is linked to it (`device_user`), and
+  each user gets their own refresh token family there. An owner lists and revokes the devices on
+  which a user of one of their shops signed in; the list shows only those users. Revoking a device
+  ends every user's sessions on it: no refresh at once, access tokens end within 15 minutes, and
+  nobody can sign in again under that device id.
 - **Shops** are made on the device (UUID v7). A push for a shop that was never registered is
   refused with `404 shop_not_registered`.
 
@@ -36,7 +39,7 @@ errors are `{"error": "<code>"}`; times are epoch milliseconds.
 | `POST /shops` | owner | adds a shop; it appears in `shopIds` at the next refresh |
 | `POST /shops/{shopId}/staff` | owner | `{name, phone, tempPin}` creates a salesperson |
 | `POST /shops/{shopId}/staff/{userId}/reset-pin` | owner | `{tempPin}`; ends the salesperson's sessions |
-| `GET /devices`, `POST /devices/{id}/revoke` | owner | the owner's devices and those of their shops' staff |
+| `GET /devices`, `POST /devices/{id}/revoke` | owner | devices with a user of the owner's shops: `{id, name, registeredAt, lastSeenAt, revokedAt, users: [{userId, userName, role, lastLoginAt}]}` |
 
 ## Risks for the pilot
 
@@ -59,6 +62,11 @@ errors are `{"error": "<code>"}`; times are epoch milliseconds.
    warning counts during the pilot. A token copied off the phone and replayed within 2 minutes
    with the right device id gets the same grace; the window is kept short for that reason.
 5. **Behind a proxy**, set `HTTP_PROXY_FORWARDING=true`, or all clients share one IP limit.
+6. **Device ids are not secret.** Anyone who knows a device id (say, a former salesperson) can
+   sign in on it with their own account. That links the device to their shop, so their owner sees
+   it in the list and can revoke it, which ends the other shop's sessions on it and blocks that
+   device id. The other shop's app then needs a new device id. Revocations are logged with the
+   owner's id.
 
 ## Support: owner lost the recovery code and every signed-in device
 
@@ -71,8 +79,10 @@ There is no endpoint for this on purpose. Steps, done by two people where possib
 2. **Record the request** (date, who checked, what was checked) in the support log.
 3. **Find the user**: `SELECT id, name, created_at, locked_until FROM app_user WHERE phone = '<number>';`
 4. **Revoke what is left**, in one transaction:
-   `UPDATE device SET revoked_at = now() WHERE user_id = '<id>' AND revoked_at IS NULL;`
    `UPDATE refresh_token SET revoked_at = now() WHERE user_id = '<id>' AND revoked_at IS NULL;`
+   If a phone was lost or stolen, also revoke it (this ends everyone's sessions on it, staff too):
+   `UPDATE device SET revoked_at = now() WHERE id = '<device id>' AND revoked_at IS NULL;`
+   (the owner's devices: `SELECT device_id, last_login_at FROM device_user WHERE user_id = '<id>';`)
 5. **Set a temp PIN**: generate the hash with the app's `SecretHash.hash("<6 digits>")` (from a
    one-off `jshell` with the app jar on the classpath), then
    `UPDATE app_user SET pin_hash = '<hash>', must_change_pin = true, failed_attempts = 0, locked_until = NULL WHERE id = '<id>';`

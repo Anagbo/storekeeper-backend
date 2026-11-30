@@ -2,6 +2,7 @@ package com.storekeeper.api.auth;
 
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.contains;
+import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasItems;
@@ -117,8 +118,8 @@ class StaffAndDevicesTest {
         given().auth().oauth2(s.owner.access()).get("/v1/devices")
                 .then().statusCode(200)
                 .body("id", hasItems(s.owner.deviceId.toString(), s.deviceId.toString()))
-                .body("find { it.id == '%s' }.role".formatted(s.deviceId), equalTo("salesperson"))
-                .body("find { it.id == '%s' }.shopId".formatted(s.deviceId), equalTo(s.owner.shopId.toString()));
+                .body("find { it.id == '%s' }.users.userId".formatted(s.deviceId), contains(s.userId))
+                .body("find { it.id == '%s' }.users[0].role".formatted(s.deviceId), equalTo("salesperson"));
 
         given().auth().oauth2(s.owner.access()).post("/v1/devices/" + s.deviceId + "/revoke")
                 .then().statusCode(204);
@@ -141,10 +142,83 @@ class StaffAndDevicesTest {
         client.refresh(b.refresh()).statusCode(200);
     }
 
+    // ---- shared devices: a till phone used by several people
+
+    /** The owner also signs in on the salesperson's phone; returns the owner's refresh token there. */
+    String ownerOnSharedDevice(StaffFixture s) {
+        return client.login(s.owner.phone, AuthClient.PIN, s.deviceId).statusCode(200)
+                .body("deviceId", equalTo(s.deviceId.toString()))
+                .extract().path("refreshToken");
+    }
+
     @Test
-    void aDeviceBelongsToTheFirstUserWhoSignedInOnIt() {
+    void twoUsersOnOneDeviceEachGetTheirOwnTokensAndFamilies() {
         StaffFixture s = StaffFixture.create(client);
-        client.login(s.owner.phone, AuthClient.PIN, s.deviceId)
-                .statusCode(409).body("error", equalTo("device_in_use"));
+        String ownerRefresh = ownerOnSharedDevice(s);
+        String ownerId = (String) s.owner.session.get("userId");
+
+        client.refresh(ownerRefresh).statusCode(200).body("userId", equalTo(ownerId)).body("role", equalTo("owner"));
+        String staffNext = client.refresh(s.refresh).statusCode(200)
+                .body("userId", equalTo(s.userId)).body("role", equalTo("salesperson"))
+                .extract().path("refreshToken");
+        // Reusing the salesperson's old token ends only the salesperson's family.
+        client.refresh(s.refresh).statusCode(401);
+        client.refresh(staffNext).statusCode(401);
+        client.login(s.owner.phone, AuthClient.PIN, s.deviceId).statusCode(200);
+
+        given().auth().oauth2(s.owner.access()).get("/v1/devices")
+                .then().statusCode(200)
+                .body("findAll { it.id == '%s' }.size()".formatted(s.deviceId), equalTo(1))
+                .body("find { it.id == '%s' }.users.userId".formatted(s.deviceId),
+                        containsInAnyOrder(ownerId, s.userId));
+    }
+
+    @Test
+    void revokingASharedDeviceEndsEveryonesSessions() {
+        StaffFixture s = StaffFixture.create(client);
+        String ownerRefresh = ownerOnSharedDevice(s);
+        given().auth().oauth2(s.owner.access()).post("/v1/devices/" + s.deviceId + "/revoke")
+                .then().statusCode(204);
+        client.refresh(ownerRefresh).statusCode(401);
+        client.refresh(s.refresh).statusCode(401);
+        client.login(s.owner.phone, AuthClient.PIN, s.deviceId).statusCode(403).body("error", equalTo("device_revoked"));
+        client.login(s.phone, StaffFixture.NEW_PIN, s.deviceId).statusCode(403).body("error", equalTo("device_revoked"));
+        client.refresh(s.owner.refresh()).statusCode(200); // the owner's own phone is untouched
+    }
+
+    @Test
+    void anOwnerOfAnotherShopCannotSeeOrRevokeTheDevice() {
+        StaffFixture s = StaffFixture.create(client);
+        ownerOnSharedDevice(s);
+        AuthClient.Owner other = client.newOwner();
+        given().auth().oauth2(other.access()).get("/v1/devices")
+                .then().statusCode(200)
+                .body("id", not(hasItem(s.deviceId.toString())))
+                .body("id", not(hasItem(s.owner.deviceId.toString())));
+        given().auth().oauth2(other.access()).post("/v1/devices/" + s.deviceId + "/revoke").then().statusCode(404);
+        client.refresh(s.refresh).statusCode(200);
+    }
+
+    @Test
+    void anOwnerSeesOnlyTheirOwnShopsUsersOnADeviceSharedAcrossShops() {
+        StaffFixture s = StaffFixture.create(client);
+        AuthClient.Owner other = client.newOwner();
+        client.login(other.phone, AuthClient.PIN, s.deviceId).statusCode(200);
+        String otherId = (String) other.session.get("userId");
+        given().auth().oauth2(s.owner.access()).get("/v1/devices")
+                .then().statusCode(200)
+                .body("find { it.id == '%s' }.users.userId".formatted(s.deviceId), contains(s.userId));
+        given().auth().oauth2(other.access()).get("/v1/devices")
+                .then().statusCode(200)
+                .body("find { it.id == '%s' }.users.userId".formatted(s.deviceId), contains(otherId));
+    }
+
+    @Test
+    void aSalespersonCannotListOrRevokeTheirOwnSharedDevice() {
+        StaffFixture s = StaffFixture.create(client);
+        ownerOnSharedDevice(s);
+        given().auth().oauth2(s.access).get("/v1/devices").then().statusCode(403);
+        given().auth().oauth2(s.access).post("/v1/devices/" + s.deviceId + "/revoke").then().statusCode(403);
+        client.refresh(s.refresh).statusCode(200);
     }
 }

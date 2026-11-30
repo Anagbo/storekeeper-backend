@@ -69,7 +69,7 @@ class SchemaMigrationTest {
 
     @Test
     void shopIdColumnsReferenceShop() throws SQLException {
-        for (String table : List.of("membership", "device", "event", "thing")) {
+        for (String table : List.of("membership", "event", "thing")) { // device has no shop_id since V6
             List<String> fks = list("""
                     SELECT ccu.table_name
                     FROM information_schema.table_constraints tc
@@ -113,13 +113,23 @@ class SchemaMigrationTest {
         assertTrue(list(column, "app_user.shop_id").isEmpty(), "app_user.shop_id is replaced by membership");
         assertEquals("NO integer", single(column, "app_user.failed_attempts"));
         assertEquals("YES timestamp with time zone", single(column, "app_user.locked_until"));
-        assertEquals("YES uuid", single(column, "device.shop_id"));
-        assertEquals("NO uuid", single(column, "device.user_id"));
         assertEquals("NO timestamp with time zone", single(column, "refresh_token.absolute_expires_at"));
         assertTrue(exists("""
                 SELECT 1 FROM information_schema.table_constraints
                 WHERE table_name = 'app_user' AND constraint_type = 'UNIQUE' AND constraint_name = ?""",
                 "app_user_phone_key"));
+    }
+
+    @Test
+    void v6LinksDevicesToSeveralUsers() throws SQLException {
+        String column = """
+                SELECT is_nullable || ' ' || data_type FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name || '.' || column_name = ?""";
+        assertTrue(list(column, "device.user_id").isEmpty(), "device.user_id is replaced by device_user");
+        assertTrue(list(column, "device.shop_id").isEmpty(), "a device is not tied to one shop");
+        assertEquals("NO uuid", single(column, "device_user.device_id"));
+        assertEquals("NO uuid", single(column, "device_user.user_id"));
+        assertEquals("NO timestamp with time zone", single(column, "device_user.last_login_at"));
     }
 
     private boolean exists(String sql, String param) throws SQLException {
