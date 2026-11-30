@@ -66,7 +66,7 @@ public class AuthResource {
     @POST
     @Path("/refresh")
     public Session refresh(AuthApi.RefreshRequest body) {
-        return auth.refresh(required(body).refreshToken());
+        return auth.refresh(required(body).refreshToken(), body.deviceId());
     }
 
     @POST

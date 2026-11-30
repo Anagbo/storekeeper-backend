@@ -47,6 +47,69 @@ class RefreshTokenTest {
         client.refresh(r2).statusCode(401);
     }
 
+    // ---- grace window: the reply to a refresh was lost on a weak network
+
+    String refreshOk(String token, UUID deviceId) {
+        return client.refresh(token, deviceId).statusCode(200).extract().path("refreshToken");
+    }
+
+    @Test
+    void sameDeviceInsideTheGraceWindowGetsAFreshReplacement() {
+        AuthClient.Owner o = client.newOwner();
+        String lost = refreshOk(o.refresh(), o.deviceId);
+        clock.advance(Duration.ofSeconds(119));
+        String r3 = refreshOk(o.refresh(), o.deviceId);
+        assertNotEquals(lost, r3);
+        client.refresh(lost, o.deviceId).statusCode(401); // the unused replacement is revoked
+        String r4 = refreshOk(r3, o.deviceId);              // the family is not
+        refreshOk(r4);
+    }
+
+    @Test
+    void afterTheGraceWindowReuseRevokesTheFamily() {
+        AuthClient.Owner o = client.newOwner();
+        String lost = refreshOk(o.refresh(), o.deviceId);
+        clock.advance(Duration.ofSeconds(120));
+        client.refresh(o.refresh(), o.deviceId).statusCode(401);
+        client.refresh(lost, o.deviceId).statusCode(401);
+    }
+
+    @Test
+    void graceWindowCountsFromTheFirstRotation() {
+        AuthClient.Owner o = client.newOwner();
+        refreshOk(o.refresh(), o.deviceId);
+        clock.advance(Duration.ofSeconds(100));
+        String r3 = refreshOk(o.refresh(), o.deviceId);
+        clock.advance(Duration.ofSeconds(30)); // 130 s after the first rotation
+        client.refresh(o.refresh(), o.deviceId).statusCode(401);
+        client.refresh(r3, o.deviceId).statusCode(401);
+    }
+
+    @Test
+    void reuseFromAnotherDeviceRevokesTheFamily() {
+        AuthClient.Owner o = client.newOwner();
+        String r2 = refreshOk(o.refresh(), o.deviceId);
+        client.refresh(o.refresh(), UUID.randomUUID()).statusCode(401);
+        client.refresh(r2, o.deviceId).statusCode(401);
+    }
+
+    @Test
+    void reuseWithoutADeviceIdRevokesTheFamily() {
+        AuthClient.Owner o = client.newOwner();
+        String r2 = refreshOk(o.refresh(), o.deviceId);
+        client.refresh(o.refresh()).statusCode(401);
+        client.refresh(r2, o.deviceId).statusCode(401);
+    }
+
+    @Test
+    void reuseAfterTheReplacementWasUsedRevokesTheFamily() {
+        AuthClient.Owner o = client.newOwner();
+        String r2 = refreshOk(o.refresh(), o.deviceId);
+        String r3 = refreshOk(r2, o.deviceId);
+        client.refresh(o.refresh(), o.deviceId).statusCode(401);
+        client.refresh(r3, o.deviceId).statusCode(401);
+    }
+
     @Test
     void anotherSignInIsAnotherFamily() {
         AuthClient.Owner o = client.newOwner();

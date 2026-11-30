@@ -54,6 +54,10 @@ final class AuthClient {
         return post("/v1/auth/refresh", Map.of("refreshToken", refreshToken));
     }
 
+    ValidatableResponse refresh(String refreshToken, UUID deviceId) {
+        return post("/v1/auth/refresh", Map.of("refreshToken", refreshToken, "deviceId", deviceId.toString()));
+    }
+
     ValidatableResponse logout(String refreshToken) {
         return post("/v1/auth/logout", Map.of("refreshToken", refreshToken));
     }

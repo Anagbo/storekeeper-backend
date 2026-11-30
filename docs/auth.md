@@ -9,7 +9,11 @@ errors are `{"error": "<code>"}`; times are epoch milliseconds.
 - **Access token** (JWT, 15 minutes): claims `userId`, `role` (`owner` or `salesperson`), `shopIds`, `deviceId`.
 - **Refresh token**: opaque, random (256 bits), stored as a SHA-256 hash, rotated on every use.
   Owner: 30 days idle, 180 days absolute. Salesperson: 14 days idle, 90 days absolute.
-  Reusing a rotated token revokes every token of that sign-in (its family).
+  Reusing a rotated token revokes every token of that sign-in (its family), with one exception
+  for weak networks: the same device (`deviceId` in the refresh body) presenting it again within
+  2 minutes of its rotation (`auth.refresh.grace`, `AUTH_REFRESH_GRACE`), while its replacement
+  was never used, gets a fresh replacement; the unused one is revoked. Each use logs a
+  "refresh grace used" warning.
   Every sign-in and refresh reads the memberships again, so `role` and `shopIds` are current.
 - **PIN and recovery code** are hashed with PBKDF2-HMAC-SHA256, 600,000 iterations, a salt per hash.
 - **Lockout**: 5 wrong PINs lock the user for 15 minutes; a right PIN resets the count.
@@ -48,9 +52,12 @@ errors are `{"error": "<code>"}`; times are epoch milliseconds.
 3. **The recovery code is the only self-service way back for an owner.** It is shown once. If it
    is lost together with every signed-in device, only support can help.
 4. **Flaky networks and token reuse.** If a refresh succeeds on the server but the answer never
-   reaches the phone, the next refresh reuses the old token and ends the whole sign-in. The shop
-   keeps selling offline; the owner types the PIN again. Watch the "refresh token reused" warning
-   count in the logs during the pilot; a short grace period can be added if it is common.
+   reaches the phone, the phone retries with the old token. Within the 2-minute grace window from
+   the same device it gets a new token; later, or once the lost replacement was used, the whole
+   sign-in ends and the user types the PIN again (the shop keeps selling offline). The client must
+   send `deviceId` with every refresh. Watch the "refresh grace used" and "refresh token reused"
+   warning counts during the pilot. A token copied off the phone and replayed within 2 minutes
+   with the right device id gets the same grace; the window is kept short for that reason.
 5. **Behind a proxy**, set `HTTP_PROXY_FORWARDING=true`, or all clients share one IP limit.
 
 ## Support: owner lost the recovery code and every signed-in device

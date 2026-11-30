@@ -44,7 +44,8 @@ public final class AuthApi {
         }
     }
 
-    public record RefreshRequest(String refreshToken) {
+    /** {@code deviceId} is optional; without it a reused token never gets the grace window. */
+    public record RefreshRequest(String refreshToken, String deviceId) {
         @Override
         public String toString() {
             return "RefreshRequest" + HIDDEN;

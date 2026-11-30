@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.jboss.logging.Logger;
 
 /**
@@ -61,6 +62,10 @@ public class AuthService {
 
     @Inject
     AccessTokens accessTokens;
+
+    /** How long after a rotation the same device may present the old token again (weak networks). */
+    @ConfigProperty(name = "auth.refresh.grace", defaultValue = "PT120S")
+    Duration refreshGrace;
 
     // ---------------------------------------------------------------- registration
 
@@ -201,16 +206,24 @@ public class AuthService {
     // ---------------------------------------------------------------- refresh tokens
 
     record StoredToken(UUID id, UUID userId, UUID deviceId, UUID familyId, Instant expiresAt,
-            Instant absoluteExpiresAt, Instant rotatedAt, Instant revokedAt, Instant deviceRevokedAt,
-            UUID deviceUserId, Instant userDisabledAt) {
+            Instant absoluteExpiresAt, Instant rotatedAt, Instant revokedAt, UUID replacedBy,
+            Instant deviceRevokedAt, UUID deviceUserId, Instant userDisabledAt) {
+
+        /** Not revoked (itself, its device or its user) and not expired. Says nothing about rotation. */
+        boolean live(Instant now) {
+            return revokedAt == null && deviceRevokedAt == null && userDisabledAt == null
+                    && userId.equals(deviceUserId)
+                    && now.isBefore(expiresAt) && now.isBefore(absoluteExpiresAt);
+        }
     }
 
     /**
      * Rotates a refresh token. Reusing one that was already rotated revokes its whole
-     * family. Memberships are read again, so role and shops are current.
+     * family, except in the grace window (see {@link #graceApplies}). Memberships are
+     * read again, so role and shops are current.
      */
     @Transactional(dontRollbackOn = AuthFailure.class)
-    public Session refresh(String refreshToken) {
+    public Session refresh(String refreshToken, String rawDeviceId) {
         if (refreshToken == null || refreshToken.isBlank()) {
             throw AuthFailure.invalidRefresh();
         }
@@ -221,27 +234,61 @@ public class AuthService {
                 throw AuthFailure.invalidRefresh();
             }
             if (t.rotatedAt() != null) {
+                if (graceApplies(c, t, rawDeviceId, now)) {
+                    Access access = accessOrNull(c, t.userId());
+                    if (access == null) {
+                        throw AuthFailure.invalidRefresh();
+                    }
+                    // The earlier replacement never reached the phone: revoke it, issue another.
+                    Sql.update(c, "UPDATE refresh_token SET revoked_at = ? WHERE id = ?", now, t.replacedBy());
+                    UUID next = UUID.randomUUID();
+                    Sql.update(c, "UPDATE refresh_token SET replaced_by = ? WHERE id = ?", next, t.id());
+                    Sql.update(c, "UPDATE device SET last_seen_at = ? WHERE id = ?", now, t.deviceId());
+                    LOG.warnf("refresh grace used for user %s on device %s: family %s kept, %ss after rotation",
+                            t.userId(), t.deviceId(), t.familyId(),
+                            Duration.between(t.rotatedAt(), now).toSeconds());
+                    return issue(c, next, t.userId(), access, t.deviceId(), t.familyId(), t.absoluteExpiresAt(),
+                            now, null);
+                }
                 int n = Sql.update(c, "UPDATE refresh_token SET revoked_at = ? WHERE family_id = ? AND revoked_at IS NULL",
                         now, t.familyId());
                 LOG.warnf("refresh token reused for user %s on device %s: family %s revoked (%d live)",
                         t.userId(), t.deviceId(), t.familyId(), n);
                 throw AuthFailure.invalidRefresh();
             }
-            if (t.revokedAt() != null || t.deviceRevokedAt() != null || t.userDisabledAt() != null
-                    || !t.userId().equals(t.deviceUserId())
-                    || !now.isBefore(t.expiresAt()) || !now.isBefore(t.absoluteExpiresAt())) {
+            if (!t.live(now)) {
                 throw AuthFailure.invalidRefresh();
             }
             Access access = accessOrNull(c, t.userId());
             if (access == null) {
                 throw AuthFailure.invalidRefresh();
             }
-            Sql.update(c, "UPDATE refresh_token SET rotated_at = ? WHERE id = ?", now, t.id());
+            UUID next = UUID.randomUUID();
+            Sql.update(c, "UPDATE refresh_token SET rotated_at = ?, replaced_by = ? WHERE id = ?", now, next, t.id());
             Sql.update(c, "UPDATE device SET last_seen_at = ? WHERE id = ?", now, t.deviceId());
-            return issue(c, t.userId(), access, t.deviceId(), t.familyId(), t.absoluteExpiresAt(), now, null);
+            return issue(c, next, t.userId(), access, t.deviceId(), t.familyId(), t.absoluteExpiresAt(), now, null);
         } catch (SQLException e) {
             throw new IllegalStateException("refresh failed", e);
         }
+    }
+
+    /**
+     * A rotated token presented again gets a fresh replacement, instead of revoking the
+     * family, when: it comes from the same device id, within {@link #refreshGrace} of its
+     * rotation, the token is otherwise live, and its replacement was never used (nor revoked).
+     * The window counts from the first rotation, so repeating it does not stretch it.
+     */
+    private boolean graceApplies(Connection c, StoredToken t, String rawDeviceId, Instant now) throws SQLException {
+        if (rawDeviceId == null || !rawDeviceId.equalsIgnoreCase(t.deviceId().toString())
+                || t.replacedBy() == null || !t.live(now)
+                || !now.isBefore(t.rotatedAt().plus(refreshGrace))) {
+            return false;
+        }
+        Boolean unused = Sql.one(c, """
+                SELECT rotated_at IS NULL AND revoked_at IS NULL FROM refresh_token
+                WHERE id = ? AND family_id = ? FOR UPDATE""",
+                rs -> rs.getBoolean(1), t.replacedBy(), t.familyId());
+        return Boolean.TRUE.equals(unused);
     }
 
     /** Ends the sign-in this token belongs to. Unknown tokens are ignored. */
@@ -264,7 +311,8 @@ public class AuthService {
     private static StoredToken findToken(Connection c, String raw) throws SQLException {
         return Sql.one(c, """
                 SELECT rt.id, rt.user_id, rt.device_id, rt.family_id, rt.expires_at, rt.absolute_expires_at,
-                       rt.rotated_at, rt.revoked_at, d.revoked_at AS device_revoked_at, d.user_id AS device_user_id,
+                       rt.rotated_at, rt.revoked_at, rt.replaced_by, d.revoked_at AS device_revoked_at,
+                       d.user_id AS device_user_id,
                        u.disabled_at
                 FROM refresh_token rt
                 JOIN device d ON d.id = rt.device_id
@@ -274,7 +322,8 @@ public class AuthService {
                 rs -> new StoredToken(Sql.uuid(rs, "id"), Sql.uuid(rs, "user_id"), Sql.uuid(rs, "device_id"),
                         Sql.uuid(rs, "family_id"), Sql.instant(rs, "expires_at"),
                         Sql.instant(rs, "absolute_expires_at"), Sql.instant(rs, "rotated_at"),
-                        Sql.instant(rs, "revoked_at"), Sql.instant(rs, "device_revoked_at"),
+                        Sql.instant(rs, "revoked_at"), Sql.uuid(rs, "replaced_by"),
+                        Sql.instant(rs, "device_revoked_at"),
                         Sql.uuid(rs, "device_user_id"), Sql.instant(rs, "disabled_at")),
                 SecretHash.tokenHash(raw));
     }
@@ -284,6 +333,11 @@ public class AuthService {
      * the absolute cap of the current role; a rotation keeps the family's cap.
      */
     private Session issue(Connection c, UUID userId, Access access, UUID deviceId, UUID familyId,
+            Instant absoluteExpiresAt, Instant now, String recoveryCode) throws SQLException {
+        return issue(c, UUID.randomUUID(), userId, access, deviceId, familyId, absoluteExpiresAt, now, recoveryCode);
+    }
+
+    private Session issue(Connection c, UUID tokenId, UUID userId, Access access, UUID deviceId, UUID familyId,
             Instant absoluteExpiresAt, Instant now, String recoveryCode) throws SQLException {
         Lifetime life = Lifetime.of(access.role());
         UUID family = familyId == null ? UUID.randomUUID() : familyId;
@@ -295,7 +349,7 @@ public class AuthService {
                 INSERT INTO refresh_token (id, user_id, device_id, family_id, token_hash, created_at, expires_at,
                                            absolute_expires_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                UUID.randomUUID(), userId, deviceId, family, SecretHash.tokenHash(raw), now, expires, absolute);
+                tokenId, userId, deviceId, family, SecretHash.tokenHash(raw), now, expires, absolute);
         AccessTokens.Signed jwt = accessTokens.sign(userId, access.role(), access.shopIds(), deviceId);
         return new Session(jwt.token(), jwt.expiresAt().toEpochMilli(), raw, expires.toEpochMilli(),
                 userId.toString(), access.role().claim(), access.shopIds().stream().map(UUID::toString).toList(),
