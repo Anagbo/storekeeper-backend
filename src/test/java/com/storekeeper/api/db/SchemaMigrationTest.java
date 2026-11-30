@@ -1,0 +1,109 @@
+package com.storekeeper.api.db;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.agroal.api.AgroalDataSource;
+import io.quarkus.test.junit.QuarkusTest;
+import jakarta.inject.Inject;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Starts PostgreSQL through Dev Services (Docker), lets Flyway run V1 at startup,
+ * and checks that the core schema exists.
+ */
+@QuarkusTest
+class SchemaMigrationTest {
+
+    @Inject
+    AgroalDataSource dataSource;
+
+    @Test
+    void coreTablesExist() throws SQLException {
+        for (String table : List.of("shop", "app_user", "device", "event", "thing")) {
+            assertTrue(exists("""
+                    SELECT 1 FROM information_schema.tables
+                    WHERE table_schema = 'public' AND table_name = ?""", table),
+                    "missing table " + table);
+        }
+    }
+
+    @Test
+    void globalSeqSequenceExistsAndIsTheDefaultOnBothTables() throws SQLException {
+        assertTrue(exists("""
+                SELECT 1 FROM information_schema.sequences
+                WHERE sequence_schema = 'public' AND sequence_name = ?""", "sync_seq"));
+        for (String table : List.of("event", "thing")) {
+            assertEquals("nextval('sync_seq'::regclass)", single("""
+                    SELECT column_default FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = ? AND column_name = 'seq'""", table));
+        }
+    }
+
+    @Test
+    void shopSeqIndexesExist() throws SQLException {
+        assertTrue(single("SELECT indexdef FROM pg_indexes WHERE indexname = ?", "event_shop_seq_idx")
+                .contains("(shop_id, seq)"));
+        assertTrue(single("SELECT indexdef FROM pg_indexes WHERE indexname = ?", "thing_shop_seq_idx")
+                .contains("(shop_id, seq)"));
+    }
+
+    @Test
+    void eventAndThingIdsHaveNoDefault() throws SQLException {
+        for (String table : List.of("event", "thing")) {
+            assertEquals("uuid", single("""
+                    SELECT data_type FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = ? AND column_name = 'id'""", table));
+            assertEquals(null, single("""
+                    SELECT column_default FROM information_schema.columns
+                    WHERE table_schema = 'public' AND table_name = ? AND column_name = 'id'""", table));
+        }
+    }
+
+    @Test
+    void shopIdColumnsReferenceShop() throws SQLException {
+        for (String table : List.of("app_user", "device", "event", "thing")) {
+            List<String> fks = list("""
+                    SELECT ccu.table_name
+                    FROM information_schema.table_constraints tc
+                    JOIN information_schema.key_column_usage kcu
+                      ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema
+                    JOIN information_schema.constraint_column_usage ccu
+                      ON tc.constraint_name = ccu.constraint_name AND tc.table_schema = ccu.table_schema
+                    WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_name = ? AND kcu.column_name = 'shop_id'""",
+                    table);
+            assertFalse(fks.isEmpty(), table + ".shop_id has no foreign key");
+            assertEquals("shop", fks.get(0));
+        }
+    }
+
+    private boolean exists(String sql, String param) throws SQLException {
+        return !list(sql, param).isEmpty();
+    }
+
+    private String single(String sql, String param) throws SQLException {
+        List<String> rows = list(sql, param);
+        assertEquals(1, rows.size(), "expected one row for " + param);
+        return rows.get(0);
+    }
+
+    private List<String> list(String sql, String param) throws SQLException {
+        try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setString(1, param);
+            try (ResultSet rs = ps.executeQuery()) {
+                List<String> out = new ArrayList<>();
+                while (rs.next()) {
+                    out.add(rs.getString(1));
+                }
+                return out;
+            }
+        }
+    }
+}
