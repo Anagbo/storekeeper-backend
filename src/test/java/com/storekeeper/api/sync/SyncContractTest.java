@@ -590,6 +590,38 @@ class SyncContractTest {
     }
 
     @Test
+    void planStartFieldsAreOrdinaryDebtFieldsMergedPerField() {
+        ObjectNode debt = Fixtures.record("things/debt.json", shop);
+        String id = debt.get("id").asText();
+        long at = debt.get("at").asLong();
+        ObjectNode laterCarry = Fixtures.record("things/debt.json", shop);
+        laterCarry.put("id", id).put("deviceId", deviceB.toString()).put("at", at + 1000);
+        laterCarry.set("changes", Fixtures.JSON.createObjectNode().put("planStartCarryPesewas", 250));
+        ObjectNode olderDueDate = Fixtures.record("things/debt.json", shop);
+        olderDueDate.put("id", id).put("at", at - 1000);
+        olderDueDate.set("changes", Fixtures.JSON.createObjectNode().put("planStartDueDate", "2026-12-01")
+                .put("planStartAfterId", "0193a8c0-0000-7000-8000-000000000102"));
+        ObjectNode decimalCarry = Fixtures.record("things/debt.json", shop);
+        ((ObjectNode) decimalCarry.get("changes")).put("planStartCarryPesewas", 2.5);
+        ObjectNode isoStartedAt = Fixtures.record("things/debt.json", shop);
+        ((ObjectNode) isoStartedAt.get("changes")).put("planStartedAt", "2026-11-30T09:15:00Z");
+
+        JsonNode res = push(Fixtures.batch(shop, deviceA, List.of(),
+                List.of(debt, laterCarry, olderDueDate, decimalCarry, isoStartedAt)));
+        assertEquals(List.of(id, id, id), ids(res.get("acceptedIds")), res.toString());
+        assertEquals(List.of("non_integer_money", "invalid"), res.get("rejected").findValuesAsText("reason"));
+
+        JsonNode got = thing(pullAll(owner), id);
+        JsonNode sent = debt.get("changes");
+        assertEquals(250, got.get("data").get("planStartCarryPesewas").asLong(), "the later carry wins");
+        assertEquals(deviceB.toString(), got.get("fieldClock").get("planStartCarryPesewas").get("d").asText());
+        for (String f : List.of("planStartDueDate", "planStartedAt", "planStartAfterId")) {
+            assertEquals(sent.get(f), got.get("data").get(f), "older change loses: " + f);
+            assertEquals(at, got.get("fieldClock").get(f).get("t").asLong());
+        }
+    }
+
+    @Test
     void batchLimitsAre200RecordsAnd256Kilobytes() {
         List<ObjectNode> many = new ArrayList<>();
         for (int i = 0; i < 201; i++) {

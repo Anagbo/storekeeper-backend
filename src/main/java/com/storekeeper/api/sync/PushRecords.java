@@ -31,6 +31,9 @@ public final class PushRecords {
     /** Thing envelope keys that are never stored as fields (the server works them out). */
     private static final List<String> THING_ENVELOPE_KEYS = List.of("id", "shopId", "kind", "updatedAt");
 
+    /** Thing fields holding a time: epoch ms or null, not ahead of the server. */
+    static final List<String> THING_TIME_FIELDS = List.of("createdAt", ThingMerge.DELETED_AT, "planStartedAt");
+
     public static final String INVALID = "invalid";
     public static final String SHOP_NOT_ALLOWED = "shop_not_allowed";
     public static final String SHOP_MISMATCH = "shop_mismatch";
@@ -113,7 +116,7 @@ public final class PushRecords {
             }
             ObjectNode c = ((ObjectNode) changes).deepCopy();
             c.remove(THING_ENVELOPE_KEYS);
-            for (String timeField : List.of("createdAt", ThingMerge.DELETED_AT)) {
+            for (String timeField : THING_TIME_FIELDS) {
                 JsonNode t = c.get(timeField);
                 if (t != null && !t.isNull()) {
                     notAhead(epochMs(t), now);
