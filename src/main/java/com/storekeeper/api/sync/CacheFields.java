@@ -16,7 +16,7 @@ public final class CacheFields {
     public static final Map<String, Set<String>> BY_KIND = Map.of(
             "customer", Set.of("totalDebtPesewas"),
             "debt", Set.of("amountPesewas", "status", "installmentsRemaining", "totalInstallments",
-                    "installmentPaymentCarryPesewas", "nextDueDate", "total_owed"),
+                    "installmentPaymentCarryPesewas", "nextDueDate", "isInstallmentPlan", "total_owed"),
             "product", Set.of("onHandMilli"));
 
     private CacheFields() {

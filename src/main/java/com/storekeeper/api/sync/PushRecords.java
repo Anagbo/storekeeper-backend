@@ -31,6 +31,9 @@ public final class PushRecords {
     /** Thing envelope keys that are never stored as fields (the server works them out). */
     private static final List<String> THING_ENVELOPE_KEYS = List.of("id", "shopId", "kind", "updatedAt");
 
+    /** Thing fields holding a time: epoch ms or null, not ahead of the server. */
+    static final List<String> THING_TIME_FIELDS = List.of("createdAt", ThingMerge.DELETED_AT, "planStartedAt");
+
     public static final String INVALID = "invalid";
     public static final String SHOP_NOT_ALLOWED = "shop_not_allowed";
     public static final String SHOP_MISMATCH = "shop_mismatch";
@@ -89,6 +92,9 @@ public final class PushRecords {
                 throw new Rejected(INVALID);
             }
             checkMoney(payload);
+            if (type.equals("signature")) {
+                checkSignature(payload);
+            }
             return new Checked<>(rawId, new Event(id, shopId, deviceId, actorId, type, v.asInt(), createdAt,
                     reversalOf, (ObjectNode) payload), null);
         } catch (Rejected r) {
@@ -113,7 +119,7 @@ public final class PushRecords {
             }
             ObjectNode c = ((ObjectNode) changes).deepCopy();
             c.remove(THING_ENVELOPE_KEYS);
-            for (String timeField : List.of("createdAt", ThingMerge.DELETED_AT)) {
+            for (String timeField : THING_TIME_FIELDS) {
                 JsonNode t = c.get(timeField);
                 if (t != null && !t.isNull()) {
                     notAhead(epochMs(t), now);
@@ -186,6 +192,54 @@ public final class PushRecords {
     }
 
     private static final ObjectMapper LINES = new ObjectMapper();
+
+    /** What a signature can be about. */
+    public static final Set<String> SIGNATURE_TARGETS = Set.of("transaction", "debt");
+
+    /** Name parts (lower case, letters and digits only) that mark a drawn signature or an image. */
+    private static final List<String> SIGNATURE_DRAWING_NAMES = List.of("stroke", "image", "dataurl", "png", "svg");
+
+    /**
+     * A signature records who confirmed what: {@code targetType} ({@code transaction} or
+     * {@code debt}), {@code targetId}, {@code method} and {@code source}. The drawn strokes and
+     * any image stay on the device, so a payload carrying them (a field named like them at any
+     * depth, or a {@code data:} URL) is invalid.
+     */
+    static void checkSignature(JsonNode payload) {
+        JsonNode targetType = payload.get("targetType");
+        if (targetType == null || !targetType.isTextual() || !SIGNATURE_TARGETS.contains(targetType.asText())) {
+            throw new Rejected(INVALID);
+        }
+        uuid(payload, "targetId");
+        text(payload, "method");
+        text(payload, "source");
+        rejectDrawing(payload);
+    }
+
+    private static void rejectDrawing(JsonNode node) {
+        if (node.isObject()) {
+            Iterator<Map.Entry<String, JsonNode>> it = node.fields();
+            while (it.hasNext()) {
+                Map.Entry<String, JsonNode> e = it.next();
+                String name = normalised(e.getKey());
+                if (SIGNATURE_DRAWING_NAMES.stream().anyMatch(name::contains)) {
+                    throw new Rejected(INVALID);
+                }
+                rejectDrawing(e.getValue());
+            }
+        } else if (node.isArray()) {
+            for (JsonNode v : node) {
+                rejectDrawing(v);
+            }
+        } else if (node.isTextual() && node.asText().regionMatches(true, 0, "data:", 0, 5)) {
+            throw new Rejected(INVALID);
+        }
+    }
+
+    /** Lower case with everything but letters and digits removed: {@code Ghana_Card-No} becomes {@code ghanacardno}. */
+    static String normalised(String name) {
+        return name.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9]", "");
+    }
 
     private static UUID shop(JsonNode n, UUID batchShop, Caller caller) {
         UUID shopId = uuid(n, "shopId");

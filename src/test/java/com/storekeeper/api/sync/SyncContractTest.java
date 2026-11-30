@@ -468,9 +468,39 @@ class SyncContractTest {
     void cacheFieldListMatchesTheContract() {
         assertEquals(Set.of("totalDebtPesewas"), CacheFields.forKind("customer"));
         assertEquals(Set.of("amountPesewas", "status", "installmentsRemaining", "totalInstallments",
-                "installmentPaymentCarryPesewas", "nextDueDate", "total_owed"), CacheFields.forKind("debt"));
+                "installmentPaymentCarryPesewas", "nextDueDate", "isInstallmentPlan", "total_owed"),
+                CacheFields.forKind("debt"));
         assertEquals(Set.of("onHandMilli"), CacheFields.forKind("product"));
         assertTrue(CacheFields.forKind("supplier").isEmpty());
+    }
+
+    @Test
+    void deviceOnlyFieldsAreStrippedAndCounted() {
+        ObjectNode customer = Fixtures.record("things/customer.json", shop);
+        ObjectNode changes = (ObjectNode) customer.get("changes");
+        changes.put("ghanaCardNumber", "GHA-123456789-0");
+        changes.putObject("idCard").put("Ghana_Card_No", "GHA-123456789-0").put("kind", "national");
+        ObjectNode reminder = Fixtures.record("events/reminder.json", shop);
+        ObjectNode payload = (ObjectNode) reminder.get("payload");
+        payload.put("ghanacard", "GHA-123456789-0");
+        payload.putArray("signatureStrokes").addObject().put("x", 1);
+
+        ensureInMemoryRegistry();
+        double cardBefore = stripped("customer", DeviceOnly.GHANA_CARD);
+        double eventCardBefore = stripped("reminder", DeviceOnly.GHANA_CARD);
+        double strokesBefore = stripped("reminder", DeviceOnly.STROKES);
+        JsonNode res = push(Fixtures.batch(shop, deviceA, List.of(reminder), List.of(customer)));
+        assertEquals(List.of(reminder.get("id").asText(), customer.get("id").asText()), ids(res.get("acceptedIds")));
+        assertEquals(cardBefore + 2, stripped("customer", DeviceOnly.GHANA_CARD));
+        assertEquals(eventCardBefore + 1, stripped("reminder", DeviceOnly.GHANA_CARD));
+        assertEquals(strokesBefore + 1, stripped("reminder", DeviceOnly.STROKES));
+
+        JsonNode pulled = pullAll(owner);
+        assertEquals(Fixtures.load("events/reminder.json").get("payload"), pulled.get("events").get(0).get("payload"));
+        JsonNode got = thing(pulled, customer.get("id").asText());
+        assertFalse(got.get("data").has("ghanaCardNumber"));
+        assertFalse(got.get("fieldClock").has("ghanaCardNumber"));
+        assertEquals(Fixtures.JSON.createObjectNode().put("kind", "national"), got.get("data").get("idCard"));
     }
 
     @Test
@@ -586,6 +616,67 @@ class SyncContractTest {
                 res.get("rejected").findValuesAsText("reason"));
         assertEquals(goodSale.get("payload").get("items_json"),
                 pullAll(owner).get("events").get(0).get("payload").get("items_json"), "items_json comes back as the same string");
+    }
+
+    @Test
+    void planStartFieldsAreOrdinaryDebtFieldsMergedPerField() {
+        ObjectNode debt = Fixtures.record("things/debt.json", shop);
+        String id = debt.get("id").asText();
+        long at = debt.get("at").asLong();
+        ObjectNode laterCarry = Fixtures.record("things/debt.json", shop);
+        laterCarry.put("id", id).put("deviceId", deviceB.toString()).put("at", at + 1000);
+        laterCarry.set("changes", Fixtures.JSON.createObjectNode().put("planStartCarryPesewas", 250));
+        ObjectNode olderDueDate = Fixtures.record("things/debt.json", shop);
+        olderDueDate.put("id", id).put("at", at - 1000);
+        olderDueDate.set("changes", Fixtures.JSON.createObjectNode().put("planStartDueDate", "2026-12-01")
+                .put("planStartAfterId", "0193a8c0-0000-7000-8000-000000000102"));
+        ObjectNode decimalCarry = Fixtures.record("things/debt.json", shop);
+        ((ObjectNode) decimalCarry.get("changes")).put("planStartCarryPesewas", 2.5);
+        ObjectNode isoStartedAt = Fixtures.record("things/debt.json", shop);
+        ((ObjectNode) isoStartedAt.get("changes")).put("planStartedAt", "2026-11-30T09:15:00Z");
+
+        JsonNode res = push(Fixtures.batch(shop, deviceA, List.of(),
+                List.of(debt, laterCarry, olderDueDate, decimalCarry, isoStartedAt)));
+        assertEquals(List.of(id, id, id), ids(res.get("acceptedIds")), res.toString());
+        assertEquals(List.of("non_integer_money", "invalid"), res.get("rejected").findValuesAsText("reason"));
+
+        JsonNode got = thing(pullAll(owner), id);
+        JsonNode sent = debt.get("changes");
+        assertEquals(250, got.get("data").get("planStartCarryPesewas").asLong(), "the later carry wins");
+        assertEquals(deviceB.toString(), got.get("fieldClock").get("planStartCarryPesewas").get("d").asText());
+        for (String f : List.of("planStartDueDate", "planStartedAt", "planStartAfterId")) {
+            assertEquals(sent.get(f), got.get("data").get(f), "older change loses: " + f);
+            assertEquals(at, got.get("fieldClock").get(f).get("t").asLong());
+        }
+    }
+
+    ObjectNode signature(java.util.function.Consumer<ObjectNode> change) {
+        ObjectNode s = Fixtures.record("events/signature.json", shop);
+        change.accept((ObjectNode) s.get("payload"));
+        return s;
+    }
+
+    @Test
+    void signatureNamesItsTargetAndNeverCarriesTheDrawing() {
+        ObjectNode onSale = signature(p -> { });
+        ObjectNode onDebt = signature(p -> p.put("targetType", "debt").put("targetId", UUID.randomUUID().toString()));
+        List<ObjectNode> bad = List.of(
+                signature(p -> p.remove("targetType")),
+                signature(p -> p.put("targetType", "customer")),
+                signature(p -> p.put("targetId", "not-a-uuid")),
+                signature(p -> p.remove("targetId")),
+                signature(p -> p.remove("method")),
+                signature(p -> p.remove("source")),
+                signature(p -> p.putArray("strokes").addArray().addObject().put("x", 1).put("y", 2)),
+                signature(p -> p.put("imageDataUrl", "x")),
+                signature(p -> p.putObject("extra").put("signature_png", "x")),
+                signature(p -> p.put("note", "data:image/png;base64,iVBORw0KGgo=")));
+        List<ObjectNode> all = new ArrayList<>(List.of(onSale, onDebt));
+        all.addAll(bad);
+        JsonNode res = push(Fixtures.batch(shop, deviceA, all, List.of()));
+        assertEquals(List.of(onSale.get("id").asText(), onDebt.get("id").asText()), ids(res.get("acceptedIds")));
+        assertEquals(Collections.nCopies(bad.size(), "invalid"), res.get("rejected").findValuesAsText("reason"));
+        assertEquals(onSale.get("payload"), pullAll(owner).get("events").get(0).get("payload"));
     }
 
     @Test

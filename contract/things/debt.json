@@ -9,9 +9,12 @@
     "customerName": "Ama Mensah",
     "phone": "0241234567",
     "dueDate": "2026-12-31",
-    "isInstallmentPlan": true,
     "installmentAmount": 1000,
     "frequency": "weekly",
+    "planStartDueDate": "2026-12-07",
+    "planStartCarryPesewas": 0,
+    "planStartedAt": 1796025600120,
+    "planStartAfterId": "0193a8c0-0000-7000-8000-000000000101",
     "createdAt": 1796025600120,
     "deletedAt": null
   }
