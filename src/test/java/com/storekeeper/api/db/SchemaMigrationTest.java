@@ -84,6 +84,22 @@ class SchemaMigrationTest {
         }
     }
 
+    @Test
+    void v2AlignsEventAndThingWithTheContract() throws SQLException {
+        String column = """
+                SELECT is_nullable || ' ' || data_type FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name || '.' || column_name = ?""";
+        assertEquals("NO uuid", single(column, "event.actor_id"));
+        assertEquals("NO jsonb", single(column, "thing.field_clock"));
+        assertEquals("NO timestamp with time zone", single(column, "thing.updated_at"));
+        assertTrue(list(column, "thing.clock").isEmpty(), "thing.clock should be renamed to field_clock");
+        assertTrue(list("""
+                SELECT tc.constraint_name FROM information_schema.table_constraints tc
+                JOIN information_schema.key_column_usage kcu ON tc.constraint_name = kcu.constraint_name
+                WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_name = 'event' AND kcu.column_name = ?""",
+                "device_id").isEmpty(), "event.device_id should have no foreign key");
+    }
+
     private boolean exists(String sql, String param) throws SQLException {
         return !list(sql, param).isEmpty();
     }
