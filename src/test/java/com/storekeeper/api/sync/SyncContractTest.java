@@ -144,6 +144,37 @@ class SyncContractTest {
     }
 
     @Test
+    void debtCollectionPaymentAndIncomePairRoundTripsAndOnlyThePaymentCountsTowardTheBalance() {
+        ObjectNode batch = Fixtures.load("batches/debt-collection.json");
+        long expectedBalanceChange = batch.remove("expectedBalanceChangePesewas").asLong();
+        batch.remove("description");
+        batch.put("shopId", shop.toString());
+        String income = UUID.randomUUID().toString();
+        String payment = UUID.randomUUID().toString();
+        ObjectNode incomeEvent = (ObjectNode) batch.get("events").get(0);
+        ObjectNode paymentEvent = (ObjectNode) batch.get("events").get(1);
+        incomeEvent.put("id", income).put("shopId", shop.toString());
+        paymentEvent.put("id", payment).put("shopId", shop.toString());
+        ((ObjectNode) paymentEvent.get("payload")).put("transactionId", income);
+
+        JsonNode res = push(batch);
+        assertEquals(List.of(income, payment), ids(res.get("acceptedIds")), res.toString());
+
+        JsonNode events = pullAll(owner).get("events");
+        assertEquals(List.of(income, payment), ids(events));
+        assertEquals("income", events.get(0).get("payload").get("type").asText());
+        assertEquals("[]", events.get(0).get("payload").get("items_json").asText(), "items_json stays a string");
+        assertEquals(income, events.get(1).get("payload").get("transactionId").asText());
+        long balanceChange = 0;
+        for (JsonNode e : events) {
+            if (e.get("payload").has("signedAmountPesewas")) {
+                balanceChange += e.get("payload").get("signedAmountPesewas").asLong();
+            }
+        }
+        assertEquals(expectedBalanceChange, balanceChange, "the income transaction never adds to the balance");
+    }
+
+    @Test
     void repeatedBatchChangesNothing() {
         ObjectNode batch = Fixtures.batch(shop, deviceA, allEvents(), allThings());
         JsonNode first = push(batch);
@@ -503,7 +534,7 @@ class SyncContractTest {
     @Test
     void nonIntegerMoneyAndUnknownTypeOrKindAreRejected() {
         ObjectNode decimal = Fixtures.record("events/transaction.json", shop);
-        ((ObjectNode) decimal.get("payload").get("items").get(0)).put("unitPricePesewas", 12.5);
+        ((ObjectNode) decimal.get("payload")).put("items_json", "[{\"unitPricePesewas\":12.5}]");
         ObjectNode stringMoney = Fixtures.record("things/product.json", shop);
         ((ObjectNode) stringMoney.get("changes")).put("defaultPricePesewas", "1200");
         ObjectNode unknownType = Fixtures.record("events/payment.json", shop);

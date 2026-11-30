@@ -7,8 +7,7 @@
   "changes": {
     "name": "Milo 400g",
     "defaultPricePesewas": 1200,
-    "costPricePesewas": 900,
-    "active": true,
+    "cost_price_pesewas": 900,
     "unit": "piece",
     "trackStock": true,
     "lowStockAtMilli": 2000,

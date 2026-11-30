@@ -8,9 +8,11 @@
   "createdAt": 1796023800000,
   "reversalOf": null,
   "payload": {
-    "stockKind": "stockIn",
+    "kind": "in",
     "productId": "0193a8c0-0000-7000-8000-000000000201",
-    "quantityMilli": 5000,
-    "supplierId": "0193a8c0-0000-7000-8000-000000000501"
+    "signedQuantityMilli": 5000,
+    "unitCostPesewas": 900,
+    "supplierId": "0193a8c0-0000-7000-8000-000000000501",
+    "note": ""
   }
 }

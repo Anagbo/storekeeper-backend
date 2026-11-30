@@ -1,0 +1,53 @@
+{
+  "description": "A debt collection writes two events for the same money: a payment (reduces the debt; it carries signedAmountPesewas, so it counts toward balances) and an income transaction (money in; no signedAmountPesewas, so it never counts toward a balance). Never add the two together.",
+  "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
+  "batchId": "0193a8c0-0000-7000-8000-0000000000b4",
+  "shopId": "0193a8c0-0000-7000-8000-0000000000a1",
+  "events": [
+    {
+      "id": "0193a8c0-0000-7000-8000-000000000107",
+      "shopId": "0193a8c0-0000-7000-8000-0000000000a1",
+      "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
+      "actorId": "0193a8c0-0000-7000-8000-0000000000c1",
+      "type": "transaction",
+      "v": 1,
+      "createdAt": 1796030100000,
+      "reversalOf": null,
+      "payload": {
+        "type": "income",
+        "customerId": "0193a8c0-0000-7000-8000-000000000301",
+        "debtId": "0193a8c0-0000-7000-8000-000000000401",
+        "collectionId": "0193a8c0-0000-7000-8000-000000000601",
+        "collectionType": "debt_collection",
+        "amountPesewas": 1000,
+        "total_amount": 1000,
+        "payment_method": "cash",
+        "customer_name": "Ama Mensah",
+        "customer_phone": "0241234567",
+        "items_json": "[]",
+        "note": "Debt payment from Ama Mensah"
+      }
+    },
+    {
+      "id": "0193a8c0-0000-7000-8000-000000000108",
+      "shopId": "0193a8c0-0000-7000-8000-0000000000a1",
+      "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
+      "actorId": "0193a8c0-0000-7000-8000-0000000000c1",
+      "type": "payment",
+      "v": 1,
+      "createdAt": 1796030100000,
+      "reversalOf": null,
+      "payload": {
+        "customerId": "0193a8c0-0000-7000-8000-000000000301",
+        "debtId": "0193a8c0-0000-7000-8000-000000000401",
+        "amountPesewas": 1000,
+        "signedAmountPesewas": -1000,
+        "paymentMethod": "cash",
+        "customer_name": "Ama Mensah",
+        "transactionId": "0193a8c0-0000-7000-8000-000000000107"
+      }
+    }
+  ],
+  "things": [],
+  "expectedBalanceChangePesewas": -1000
+}

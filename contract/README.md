@@ -7,16 +7,23 @@ wire format and the merge rules.
 
 - `events/` – one file per event type (`transaction`, `payment`, `reminder`, `signature`, `stockEvent`, `attentionAck`).
 - `things/` – one file per thing kind (`product`, `customer`, `supplier`, `debt`, `shop`).
-- `batches/` – scenarios: a merge of two devices, a tombstone against an older update, cache fields that get stripped.
+- `batches/` – scenarios: a merge of two devices, a tombstone against an older update, cache fields that get stripped, a debt collection (payment and income pair).
 
-Payload fields are examples. The server stores payloads as JSON and only checks money
-fields. Ids are fixed, so tests replace them (and `shopId`) with fresh ones before
-pushing.
+Payload fields follow what the app stores. The server stores payloads as JSON and only checks
+times, money and `items_json`. Ids are fixed, so tests replace them (and `shopId`) with fresh
+ones before pushing.
+
+## Decisions (owner, 30 Nov 2026)
+1. **Times are epoch milliseconds** (JSON integers) everywhere: `createdAt`, `updatedAt`, `deletedAt`, a change's `at` and field-clock `t`. ISO strings are rejected. The server stores them as `timestamptz` and returns the same epoch ms on pull.
+2. **Names stay as the app stores them.** Exceptions to camelCase: `total_amount`, `cost_price_pesewas`, `cost_at_sale_pesewas`, `items_json`. Sale lines are a JSON string in `items_json`; the server parses it for validation and filtering and returns it as the same string (for a salesperson, re-serialised without the cost key). Date-only values (`dueDate`, `nextDueDate`) are `yyyy-mm-dd` strings.
+3. **Event types:** `transaction` (its own `type` stays inside the payload: `sale`, `installment_sale`, `installment_addon`, `manual_debt`, `debt_adjustment`, `income`, `income_reversal`, `expense`, `supplier_payment`), `payment`, `reminder`, `signature`, `stockEvent`, and `attentionAck` (accepted, nothing sends it yet). Thing kinds: `product`, `customer`, `supplier`, `debt`, `shop`.
+4. **Deletion is `deletedAt` only.** A product with `active: false` is not deleted (the app is dropping `active`).
+5. **A debt collection writes two events for the same money:** a `payment` (it carries `signedAmountPesewas`) and an `income` transaction (it does not). Only records with `signedAmountPesewas` count toward balances. Never add the payment and the income together: the income is money in, the payment is the debt going down. See `batches/debt-collection.json`.
 
 ## Rules
 - Money is integer minor units (pesewas). Every field whose name ends in `Pesewas` or `_pesewas`, plus `total_amount` and `installmentAmount`, must be an integer or null, at any depth, including in every line inside `items_json`. Otherwise the record is rejected (`non_integer_money`). An `items_json` that is not a string holding a JSON array of objects is `invalid`.
 - Times (`createdAt`, `updatedAt`, `deletedAt`, a thing change's `at`, field-clock `t`, pulled `receivedAt`) are epoch milliseconds in device time, as JSON integers (`1796025600000`). An ISO string, a decimal or a value before 2020 (seconds sent by mistake) is `invalid`. Not more than one day (86 400 000 ms) ahead of the server, else `future_time`.
-- Ids are UUIDs (v7) made on the device. JSON is camelCase.
+- Ids are UUIDs (v7) made on the device. JSON is camelCase except the names in decision 2.
 
 ## Push: `POST /v1/sync/push` (bearer token)
 ```json
@@ -33,7 +40,7 @@ Response:
 { "acceptedIds": ["uuid"], "rejected": [{ "id": "uuid", "reason": "conflict" }], "cursor": 123 }
 ```
 Reasons: `invalid`, `shop_not_allowed`, `shop_mismatch` (record shop is not the batch shop), `unknown_type`, `unknown_kind`, `future_time`, `non_integer_money`, `conflict`.
-`cursor` is the shop's latest seq after the batch. It is for information only: do not move the pull cursor to it, or records from other devices may be skipped.
+`cursor` is the shop's latest seq after the batch. It is for information only: **the client never moves its pull cursor to the push cursor**, or records other devices pushed in between are skipped for good. Only a pull response moves the pull cursor.
 
 ## Pull: `GET /v1/sync/pull?shopId=&since=0&limit=500`
 ```json
@@ -44,6 +51,6 @@ Reasons: `invalid`, `shop_not_allowed`, `shop_mismatch` (record shop is not the 
   "hasMore": false
 }
 ```
-Both lists are in `seq` order, and tombstones are included. Store `cursor` per shop and pass it as `since` next time.
+Both lists are in `seq` order, and tombstones are included. Store `cursor` per shop and pass it as `since` next time; keep pulling while `hasMore` is true. Never set it from a push response.
 
 A `salesperson` pull hides owner-only data (the list lives in `OwnerOnly.java`): product `cost_price_pesewas` (and `costPricePesewas`); `cost_at_sale_pesewas` in every line of a transaction's `items_json` (the string is parsed, the key removed, and re-serialised; lines without it come back unchanged); stockEvent `unitCostPesewas`; shop `paystackPayoutNumber` and `paystackPayoutNetwork`. `attentionAck` events are not delivered at all, but the cursor still moves past them. The shop's `momoReceivingNumber` and `momoReceivingNetwork` stay visible. So a salesperson's own sale lines come back without cost; the owner's device estimates profit for such lines from the product's cost.

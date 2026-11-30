@@ -7,7 +7,7 @@
     {
       "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
       "at": 1796022000000,
-      "changes": { "name": "Sugar 1kg", "defaultPricePesewas": 1500, "active": true, "createdAt": 1796022000000 }
+      "changes": { "name": "Sugar 1kg", "defaultPricePesewas": 1500, "trackStock": true, "createdAt": 1796022000000 }
     },
     {
       "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
@@ -22,19 +22,19 @@
     {
       "deviceId": "0193a8c0-0000-7000-8000-0000000000d2",
       "at": 1796029200000,
-      "changes": { "active": false }
+      "changes": { "trackStock": false }
     },
     {
       "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
       "at": 1796029200000,
-      "changes": { "active": true }
+      "changes": { "trackStock": true }
     }
   ],
   "expected": {
     "data": {
       "name": "Sugar (1 kg)",
       "defaultPricePesewas": 1600,
-      "active": false,
+      "trackStock": false,
       "createdAt": 1796022000000
     },
     "updatedAt": 1796029200000,
