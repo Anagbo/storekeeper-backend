@@ -246,16 +246,40 @@ class AuthContractTest {
     }
 
     @Test
-    void notSignedIn() {
-        ObjectNode f = load("errors/not_signed_in.json");
+    void unauthorizedWithoutAToken() {
+        ObjectNode f = load("errors/unauthorized.json");
         check(f, call(f, null, null, Map.of()));
     }
 
     @Test
-    void ownerOnly() {
+    void unauthorizedWithATamperedOrIncompleteToken() {
+        ObjectNode f = load("errors/unauthorized.json");
+        String[] parts = TestTokens.owner(UUID.randomUUID()).split("\\.");
+        String tampered = parts[0] + "." + parts[1] + "." + new StringBuilder(parts[2]).reverse();
+        String badRole = TestTokens.withRawRole(UUID.randomUUID(), "admin", UUID.randomUUID());
+        for (String token : java.util.List.of(tampered, badRole)) {
+            Response res = given().auth().oauth2(token).get(f.get("path").asText());
+            check(f, res);
+            assertFalse(res.asString().contains(token), "the answer echoes the token");
+        }
+    }
+
+    @Test
+    void forbiddenForASalespersonOnAnOwnerEndpoint() {
         StaffFixture s = StaffFixture.create(client);
-        ObjectNode f = load("errors/owner_only.json");
+        ObjectNode f = load("errors/forbidden.json");
         check(f, call(f, s.access, null, Map.of()));
+    }
+
+    @Test
+    void forbiddenForAShopNotInTheToken() {
+        AuthClient.Owner o = client.newOwner();
+        ObjectNode f = load("errors/forbidden.json");
+        check(f, given().auth().oauth2(o.access()).queryParam("shopId", UUID.randomUUID().toString())
+                .get("/v1/sync/pull"));
+        check(f, given().auth().oauth2(o.access()).contentType(ContentType.JSON)
+                .body(Map.of("name", "Kofi", "phone", AuthClient.newPhone(), "tempPin", "305718"))
+                .post("/v1/shops/" + UUID.randomUUID() + "/staff"));
     }
 
     // ---------------------------------------------------------------- helpers
@@ -307,7 +331,12 @@ class AuthContractTest {
             return;
         }
         try {
-            sameShape(expected, JSON.readTree(body), where);
+            JsonNode actual = JSON.readTree(body);
+            sameShape(expected, actual, where);
+            if (expected.has("error")) {
+                // Error codes are the contract itself, so their values must match too.
+                assertEquals(expected.get("error").asText(), actual.get("error").asText(), where + " error code");
+            }
         } catch (IOException e) {
             fail(where + " answered no JSON: " + body);
         }

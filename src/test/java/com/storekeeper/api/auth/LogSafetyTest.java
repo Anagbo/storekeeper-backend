@@ -119,6 +119,13 @@ class LogSafetyTest {
                 .post("/v1/auth/new-recovery-code").then().statusCode(200).extract().path("recoveryCode");
         secrets.addAll(List.of("102938", made, made.replace("-", "")));
 
+        // Refused bearer tokens: tampered (401) and a salesperson on an owner endpoint (403).
+        String[] parts = ownerAccess.split("\\.");
+        String tampered = parts[0] + "." + parts[1] + "." + new StringBuilder(parts[2]).reverse();
+        given().auth().oauth2(tampered).get("/v1/devices").then().statusCode(401);
+        given().auth().oauth2((String) staff.get("accessToken")).get("/v1/devices").then().statusCode(403);
+        secrets.addAll(List.of(tampered, parts[2], (String) staff.get("accessToken")));
+
         assertTrue(lines.stream().anyMatch(l -> l.contains("refresh grace used")), "expected the grace warning");
         assertTrue(lines.stream().anyMatch(l -> l.contains("made a new recovery code")),
                 "expected the new-code line in the log");

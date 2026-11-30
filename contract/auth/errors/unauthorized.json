@@ -4,5 +4,7 @@
   "bearer": null,
   "request": null,
   "status": 401,
-  "response": null
+  "response": {
+    "error": "unauthorized"
+  }
 }
