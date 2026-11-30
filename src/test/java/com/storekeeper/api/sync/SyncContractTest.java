@@ -516,6 +516,47 @@ class SyncContractTest {
                 res.get("rejected").findValuesAsText("reason"));
     }
 
+    ObjectNode saleWithLines(String itemsJson) {
+        ObjectNode sale = Fixtures.record("events/transaction.json", shop);
+        ((ObjectNode) sale.get("payload")).put("items_json", itemsJson);
+        return sale;
+    }
+
+    @Test
+    void moneyMustBeWholePesewasEverywhereIncludingInsideItemsJson() {
+        ObjectNode goodSale = saleWithLines(
+                "[{\"productId\":\"p1\",\"quantity\":2,\"unitPricePesewas\":1200,\"total_amount\":2400,\"cost_at_sale_pesewas\":null}]");
+        ObjectNode decimalTotal = Fixtures.record("events/transaction.json", shop);
+        ((ObjectNode) decimalTotal.get("payload")).put("total_amount", 24.5);
+        ObjectNode decimalLinePrice = saleWithLines("[{\"unitPricePesewas\":12.5,\"total_amount\":2400}]");
+        ObjectNode stringLineTotal = saleWithLines("[{\"unitPricePesewas\":1200,\"total_amount\":\"2400\"}]");
+        ObjectNode decimalLineCost = saleWithLines("[{\"unitPricePesewas\":1200,\"cost_at_sale_pesewas\":899.99}]");
+        ObjectNode notAString = Fixtures.record("events/transaction.json", shop);
+        ((ObjectNode) notAString.get("payload")).putArray("items_json").addObject().put("total_amount", 1);
+        ObjectNode notJson = saleWithLines("[{\"total_amount\":1");
+        ObjectNode notAList = saleWithLines("{\"total_amount\":1}");
+        ObjectNode decimalStockCost = Fixtures.record("events/stockEvent.json", shop);
+        ((ObjectNode) decimalStockCost.get("payload")).put("unitCostPesewas", 8.5);
+
+        ObjectNode goodDebt = Fixtures.record("things/debt.json", shop);
+        ((ObjectNode) goodDebt.get("changes")).put("installmentAmount", 1000);
+        ObjectNode decimalInstallment = Fixtures.record("things/debt.json", shop);
+        ((ObjectNode) decimalInstallment.get("changes")).put("installmentAmount", 333.33);
+        ObjectNode stringCost = Fixtures.record("things/product.json", shop);
+        ((ObjectNode) stringCost.get("changes")).put("cost_price_pesewas", "900");
+
+        JsonNode res = push(Fixtures.batch(shop, deviceA,
+                List.of(goodSale, decimalTotal, decimalLinePrice, stringLineTotal, decimalLineCost, notAString, notJson,
+                        notAList, decimalStockCost),
+                List.of(goodDebt, decimalInstallment, stringCost)));
+        assertEquals(List.of(goodSale.get("id").asText(), goodDebt.get("id").asText()), ids(res.get("acceptedIds")));
+        assertEquals(List.of("non_integer_money", "non_integer_money", "non_integer_money", "non_integer_money",
+                "invalid", "invalid", "invalid", "non_integer_money", "non_integer_money", "non_integer_money"),
+                res.get("rejected").findValuesAsText("reason"));
+        assertEquals(goodSale.get("payload").get("items_json"),
+                pullAll(owner).get("events").get(0).get("payload").get("items_json"), "items_json comes back as the same string");
+    }
+
     @Test
     void batchLimitsAre200RecordsAnd256Kilobytes() {
         List<ObjectNode> many = new ArrayList<>();

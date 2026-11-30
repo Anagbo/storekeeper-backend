@@ -14,7 +14,7 @@ fields. Ids are fixed, so tests replace them (and `shopId`) with fresh ones befo
 pushing.
 
 ## Rules
-- Money is integer minor units (pesewas). Any field whose name ends in `Pesewas`, at any depth, must be an integer or null.
+- Money is integer minor units (pesewas). Every field whose name ends in `Pesewas` or `_pesewas`, plus `total_amount` and `installmentAmount`, must be an integer or null, at any depth, including in every line inside `items_json`. Otherwise the record is rejected (`non_integer_money`). An `items_json` that is not a string holding a JSON array of objects is `invalid`.
 - Times (`createdAt`, `updatedAt`, `deletedAt`, a thing change's `at`, field-clock `t`, pulled `receivedAt`) are epoch milliseconds in device time, as JSON integers (`1796025600000`). An ISO string, a decimal or a value before 2020 (seconds sent by mistake) is `invalid`. Not more than one day (86 400 000 ms) ahead of the server, else `future_time`.
 - Ids are UUIDs (v7) made on the device. JSON is camelCase.
 

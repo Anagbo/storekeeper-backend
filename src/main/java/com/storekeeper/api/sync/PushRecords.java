@@ -1,6 +1,8 @@
 package com.storekeeper.api.sync;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.storekeeper.api.access.Caller;
 import java.time.Duration;
@@ -8,6 +10,7 @@ import java.time.Instant;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -123,15 +126,34 @@ public final class PushRecords {
         }
     }
 
-    /** Every field whose name ends in "pesewas" (any case) must be an integer or null, at any depth. */
+    /** Money fields that do not end in Pesewas (contract exceptions, as the app stores them). */
+    public static final Set<String> OTHER_MONEY_FIELDS = Set.of("total_amount", "installmentAmount");
+
+    /** The sale lines, a JSON string holding an array of line objects. */
+    public static final String ITEMS_JSON = "items_json";
+
+    /** Covers {@code ...Pesewas} and {@code ..._pesewas}; any case, so no odd spelling slips through. */
+    static boolean isMoneyField(String name) {
+        return name.toLowerCase(java.util.Locale.ROOT).endsWith("pesewas") || OTHER_MONEY_FIELDS.contains(name);
+    }
+
+    /**
+     * Every money field (name ends in {@code Pesewas} or {@code _pesewas}, or is
+     * {@code total_amount} or {@code installmentAmount}) must be a whole number of pesewas
+     * or null, at any depth, including inside the lines of {@code items_json}. An
+     * {@code items_json} that is not a string holding a JSON array is invalid.
+     */
     static void checkMoney(JsonNode node) {
         if (node.isObject()) {
             Iterator<Map.Entry<String, JsonNode>> it = node.fields();
             while (it.hasNext()) {
                 Map.Entry<String, JsonNode> e = it.next();
                 JsonNode v = e.getValue();
-                if (e.getKey().toLowerCase().endsWith("pesewas") && !(v.isNull() || v.isIntegralNumber())) {
+                if (isMoneyField(e.getKey()) && !(v.isNull() || (v.isIntegralNumber() && v.canConvertToLong()))) {
                     throw new Rejected(NON_INTEGER_MONEY);
+                }
+                if (e.getKey().equals(ITEMS_JSON) && !v.isNull()) {
+                    checkMoney(lines(v));
                 }
                 checkMoney(v);
             }
@@ -141,6 +163,29 @@ public final class PushRecords {
             }
         }
     }
+
+    private static JsonNode lines(JsonNode itemsJson) {
+        if (!itemsJson.isTextual()) {
+            throw new Rejected(INVALID);
+        }
+        JsonNode parsed;
+        try {
+            parsed = LINES.readTree(itemsJson.asText());
+        } catch (JsonProcessingException e) {
+            throw new Rejected(INVALID);
+        }
+        if (parsed == null || !parsed.isArray()) {
+            throw new Rejected(INVALID);
+        }
+        for (JsonNode line : parsed) {
+            if (!line.isObject()) {
+                throw new Rejected(INVALID);
+            }
+        }
+        return parsed;
+    }
+
+    private static final ObjectMapper LINES = new ObjectMapper();
 
     private static UUID shop(JsonNode n, UUID batchShop, Caller caller) {
         UUID shopId = uuid(n, "shopId");
