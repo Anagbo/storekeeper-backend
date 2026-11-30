@@ -341,17 +341,50 @@ class SyncContractTest {
     @Test
     void salespersonPullHidesOwnerOnlyData() {
         ObjectNode product = Fixtures.record("things/product.json", shop);
-        push(Fixtures.batch(shop, deviceA, List.of(), List.of(product)));
+        ((ObjectNode) product.get("changes")).put("cost_price_pesewas", 900).put("costPricePesewas", 900);
+        ObjectNode shopThing = Fixtures.record("things/shop.json", shop);
+        shopThing.put("id", shop.toString());
+        ((ObjectNode) shopThing.get("changes")).put("momoReceivingNumber", "0241234567")
+                .put("momoReceivingNetwork", "MTN").put("paystackPayoutNumber", "0201234567")
+                .put("paystackPayoutNetwork", "VOD");
+        ObjectNode sale = Fixtures.record("events/transaction.json", shop);
+        ((ObjectNode) sale.get("payload")).put("items_json",
+                "[{\"productId\":\"p1\",\"quantity\":2,\"unitPricePesewas\":1200,\"total_amount\":2400,\"cost_at_sale_pesewas\":900}]");
+        ObjectNode stockIn = Fixtures.record("events/stockEvent.json", shop);
+        ((ObjectNode) stockIn.get("payload")).put("unitCostPesewas", 850);
+        ObjectNode ack = Fixtures.record("events/attentionAck.json", shop);
+        push(Fixtures.batch(shop, deviceA, List.of(sale, stockIn, ack), List.of(product, shopThing)));
         String id = product.get("id").asText();
 
-        JsonNode asOwner = thing(pullAll(owner), id);
-        assertEquals(900, asOwner.get("data").get("costPricePesewas").asInt());
-        assertTrue(asOwner.get("fieldClock").has("costPricePesewas"));
+        JsonNode ownerPull = pullAll(owner);
+        JsonNode asOwner = thing(ownerPull, id);
+        assertEquals(900, asOwner.get("data").get("cost_price_pesewas").asInt());
+        assertTrue(asOwner.get("fieldClock").has("cost_price_pesewas"));
+        assertEquals(3, ownerPull.get("events").size());
+        assertEquals(sale.get("payload"), ownerPull.get("events").get(0).get("payload"), "owner gets the sale as sent");
+        assertEquals("0201234567", thing(ownerPull, shop.toString()).get("data").get("paystackPayoutNumber").asText());
 
-        JsonNode asSales = thing(pullAll(TestTokens.salesperson(shop)), id);
-        assertFalse(asSales.get("data").has("costPricePesewas"));
-        assertFalse(asSales.get("fieldClock").has("costPricePesewas"));
+        JsonNode salesPull = pullAll(TestTokens.salesperson(shop));
+        assertEquals(ownerPull.get("cursor"), salesPull.get("cursor"), "hidden records still move the cursor");
+        JsonNode asSales = thing(salesPull, id);
+        for (String f : List.of("cost_price_pesewas", "costPricePesewas")) {
+            assertFalse(asSales.get("data").has(f), f);
+            assertFalse(asSales.get("fieldClock").has(f), f);
+        }
         assertEquals(1200, asSales.get("data").get("defaultPricePesewas").asInt());
+
+        JsonNode shopData = thing(salesPull, shop.toString()).get("data");
+        assertFalse(shopData.has("paystackPayoutNumber"));
+        assertFalse(shopData.has("paystackPayoutNetwork"));
+        assertEquals("0241234567", shopData.get("momoReceivingNumber").asText());
+        assertEquals("MTN", shopData.get("momoReceivingNetwork").asText());
+
+        assertEquals(List.of(sale.get("id").asText(), stockIn.get("id").asText()), ids(salesPull.get("events")),
+                "attentionAck is not delivered to a salesperson");
+        JsonNode salePayload = salesPull.get("events").get(0).get("payload");
+        assertEquals("[{\"productId\":\"p1\",\"quantity\":2,\"unitPricePesewas\":1200,\"total_amount\":2400}]",
+                salePayload.get("items_json").asText());
+        assertFalse(salesPull.get("events").get(1).get("payload").has("unitCostPesewas"));
     }
 
     // ---- validation ----------------------------------------------------------------

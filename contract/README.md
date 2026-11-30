@@ -44,4 +44,6 @@ Reasons: `invalid`, `shop_not_allowed`, `shop_mismatch` (record shop is not the 
   "hasMore": false
 }
 ```
-Both lists are in `seq` order, and tombstones are included. Store `cursor` per shop and pass it as `since` next time. A salesperson never receives owner-only fields (product cost price).
+Both lists are in `seq` order, and tombstones are included. Store `cursor` per shop and pass it as `since` next time.
+
+A `salesperson` pull hides owner-only data (the list lives in `OwnerOnly.java`): product `cost_price_pesewas` (and `costPricePesewas`); `cost_at_sale_pesewas` in every line of a transaction's `items_json` (the string is parsed, the key removed, and re-serialised; lines without it come back unchanged); stockEvent `unitCostPesewas`; shop `paystackPayoutNumber` and `paystackPayoutNetwork`. `attentionAck` events are not delivered at all, but the cursor still moves past them. The shop's `momoReceivingNumber` and `momoReceivingNetwork` stay visible. So a salesperson's own sale lines come back without cost; the owner's device estimates profit for such lines from the product's cost.

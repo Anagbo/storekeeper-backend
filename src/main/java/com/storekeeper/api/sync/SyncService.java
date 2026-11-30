@@ -94,18 +94,21 @@ public class SyncService {
                     cursor = seq;
                     String name = rs.getString("name");
                     if (rs.getString("rec").equals("e")) {
-                        if (owner || !OwnerOnly.EVENT_TYPES.contains(name)) {
+                        if (owner || OwnerOnly.salespersonSeesEvent(name)) {
+                            ObjectNode payload = (ObjectNode) mapper.readTree(rs.getString("body"));
+                            if (!owner) {
+                                OwnerOnly.hideEventFields(name, payload);
+                            }
                             events.add(new PulledEvent(rs.getString("id"), rs.getString("shop_id"),
                                     rs.getString("device_id"), rs.getString("actor_id"), name, rs.getInt("v"),
                                     ms(rs, "created_at"), ms(rs, "received_at"), rs.getString("reversal_of"),
-                                    mapper.readTree(rs.getString("body")), seq));
+                                    payload, seq));
                         }
-                    } else if (owner || !OwnerOnly.THING_KINDS.contains(name)) {
+                    } else if (owner || OwnerOnly.salespersonSeesThing(name)) {
                         ObjectNode data = (ObjectNode) mapper.readTree(rs.getString("body"));
                         ObjectNode clock = (ObjectNode) mapper.readTree(rs.getString("field_clock"));
                         if (!owner) {
-                            data.remove(OwnerOnly.thingFields(name));
-                            clock.remove(OwnerOnly.thingFields(name));
+                            OwnerOnly.hideThingFields(name, data, clock);
                         }
                         things.add(new PulledThing(rs.getString("id"), rs.getString("shop_id"), name, data, clock,
                                 ms(rs, "updated_at"), ms(rs, "deleted_at"), seq));
