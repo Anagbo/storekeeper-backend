@@ -45,6 +45,188 @@ errors are `{"error": "<code>"}`; times are epoch milliseconds.
 | `GET /devices` | owner | devices with a user of the owner's shops: `{id, name, registeredAt, lastSeenAt, revokedAt, users: [{userId, userName, role, lastLoginAt}]}` |
 | `POST /devices/{id}/revoke` | owner | ends the sessions of the owner's shops' users on it; returns `{endedSessionsFor: [userIds], deviceBlocked}`; `deviceBlocked` is `false` while a user of another shop is linked; `404` if no user of the owner's shops is on it |
 
+## Request and response shapes
+
+Taken from the code (`AuthApi`, `AuthResource`, `OwnerResource`, `AuthService`, `RateLimiter`,
+`VersionResource`). Examples of every body are in `contract/auth/` and `AuthContractTest` checks
+the server against them. All bodies are JSON (`Content-Type: application/json`). Ids are UUID
+strings, times are epoch ms (JSON integers), PINs are strings of exactly 6 digits. Unknown request
+fields are ignored. "Bearer" means `Authorization: Bearer <accessToken>`.
+
+### Error bodies
+
+| Status | Body | When |
+|---|---|---|
+| 400, 401, 403, 404, 409, 429 | `{"error": "<code>"}` | every refusal listed below |
+| 401 | **empty** | bearer endpoint called without a token, or with an expired, tampered or wrong-issuer one |
+| 403 | **empty** | bearer endpoint called with a salesperson token, or (staff endpoints) a `shopId` not in the token |
+
+`error` is always a string. A missing body is `400 invalid_body`. A field that is missing, empty or
+malformed is `400 invalid_<field>` (the field name as in the request, e.g. `invalid_newPin`). A
+request that is not JSON at all gets the framework's 400, which is not part of this contract.
+
+Codes the client must handle:
+
+| Code | Status | Meaning |
+|---|---|---|
+| `invalid_<field>` | 400 | that field is missing or not valid |
+| `invalid_credentials` | 401 | unknown phone, wrong PIN or recovery code, **locked** user, disabled user, or a user with no shop. Locked and wrong PIN are the same answer on purpose |
+| `invalid_refresh` | 401 | refresh token unknown, expired, revoked, **reused** after rotation (the whole sign-in ends), its device revoked, or user disabled. The client signs in again with the PIN |
+| `pin_change_required` | 403 | the PIN is a temp PIN: call `change-pin` |
+| `device_revoked` | 403 | this `deviceId` was revoked by an owner; nobody can sign in on it |
+| `owner_only` | 403 | the token says owner but the database no longer does |
+| `not_found` | 404 | reset-pin: the user is not a salesperson of that shop; revoke: no user of the owner's shops is on that device |
+| `shop_not_registered` | 404 | `POST /v1/sync/push` for a shop that was never registered |
+| `registration_failed` | 409 | register-shop: the phone or the `shopId` already exists |
+| `shop_exists` | 409 | `POST /shops`: the `shopId` already exists |
+| `phone_in_use` | 409 | staff create: the phone already belongs to a user |
+| `too_many_attempts` | 429 | rate limit (per IP or per phone); counted before the fields are checked, so an invalid request counts too |
+
+### Session (response of register-shop, login, change-pin, recover-owner-pin, refresh)
+
+| Field | Type | Present | Notes |
+|---|---|---|---|
+| `accessToken` | string | always | JWT, 15 minutes |
+| `accessExpiresAt` | integer | always | epoch ms |
+| `refreshToken` | string | always | opaque, 43 characters base64url |
+| `refreshExpiresAt` | integer | always | epoch ms; idle expiry, capped by the absolute one |
+| `userId` | string | always | UUID (made by the server, v4) |
+| `role` | string | always | `owner` or `salesperson` |
+| `shopIds` | string[] | always | sorted |
+| `deviceId` | string | always | as sent |
+| `recoveryCode` | string | register-shop and recover-owner-pin only | `XXXX-XXXX-XXXX`; show once. Absent (not null) elsewhere |
+| `needsRecoveryCode` | boolean | owner only | `true` when the owner has no usable code. Absent (not null) for a salesperson |
+
+### `POST /v1/auth/register-shop` (no bearer) → `201` Session with `recoveryCode`
+
+| Field | Type | Required | Rule |
+|---|---|---|---|
+| `phone` | string | yes | `+` and 8 to 15 digits after removing spaces, `-`, `(`, `)`, `.` |
+| `pin` | string | yes | 6 digits |
+| `name` | string | yes | the owner's name, 1 to 100 characters, trimmed |
+| `shopId` | string | yes | UUID, made on the device |
+| `shopName` | string | yes | 1 to 100 characters |
+| `country` | string | yes | 2 letters, upper-cased by the server |
+| `deviceId` | string | yes | UUID |
+| `deviceName` | string | yes | 1 to 100 characters |
+
+Errors: `400 invalid_phone|invalid_pin|invalid_name|invalid_shopId|invalid_shopName|invalid_country|invalid_deviceId|invalid_deviceName|invalid_body`, `403 device_revoked`, `409 registration_failed`, `429 too_many_attempts`.
+
+### `POST /v1/auth/login` (no bearer) → `200` Session
+
+| Field | Type | Required | Rule |
+|---|---|---|---|
+| `phone` | string | yes | as register |
+| `pin` | string | yes | 6 digits |
+| `deviceId` | string | yes | UUID |
+| `deviceName` | string | yes | 1 to 100 characters; renames the device |
+
+Errors: `400 invalid_phone|invalid_pin|invalid_deviceId|invalid_deviceName|invalid_body`, `401 invalid_credentials`, `403 pin_change_required`, `403 device_revoked`, `429 too_many_attempts`.
+
+### `POST /v1/auth/change-pin` (no bearer) → `200` Session
+
+| Field | Type | Required | Rule |
+|---|---|---|---|
+| `phone` | string | yes | |
+| `pin` | string | yes | current (or temp) PIN, 6 digits |
+| `newPin` | string | yes | 6 digits, not equal to `pin` |
+| `deviceId` | string | yes | UUID |
+| `deviceName` | string | yes | 1 to 100 characters |
+
+Ends every other session of the user. Errors: `400 invalid_phone|invalid_pin|invalid_newPin|invalid_deviceId|invalid_deviceName|invalid_body`, `401 invalid_credentials`, `403 device_revoked`, `429 too_many_attempts`.
+
+### `POST /v1/auth/recover-owner-pin` (no bearer) → `200` Session with a new `recoveryCode`
+
+| Field | Type | Required | Rule |
+|---|---|---|---|
+| `phone` | string | yes | |
+| `recoveryCode` | string | yes | case, spaces and dashes ignored; a malformed code is `401`, not `400` |
+| `newPin` | string | yes | 6 digits |
+| `deviceId` | string | yes | UUID |
+| `deviceName` | string | yes | 1 to 100 characters |
+
+Errors: `400 invalid_phone|invalid_newPin|invalid_deviceId|invalid_deviceName|invalid_body`, `401 invalid_credentials` (also for a salesperson), `403 device_revoked`, `429 too_many_attempts`.
+
+### `POST /v1/auth/new-recovery-code` (bearer, owner) → `200`
+
+Request `{"pin": string}` (required, 6 digits). Response `{"recoveryCode": string}`.
+Errors: `401` empty, `403` empty (salesperson token), `400 invalid_pin|invalid_body`, `401 invalid_credentials`, `403 pin_change_required`, `403 owner_only`, `429 too_many_attempts`.
+
+### `POST /v1/auth/refresh` (no bearer) → `200` Session
+
+| Field | Type | Required | Rule |
+|---|---|---|---|
+| `refreshToken` | string | yes | missing or blank is `401 invalid_refresh` |
+| `deviceId` | string | no | needed for the 2-minute grace window; send it always |
+
+Errors: `400 invalid_body`, `401 invalid_refresh`. Not rate limited.
+
+### `POST /v1/auth/logout` (no bearer) → `204`, no body
+
+Request as refresh (`deviceId` is accepted and ignored). An unknown or missing token is still `204`.
+Errors: `400 invalid_body`.
+
+### `POST /v1/shops` (bearer, owner) → `201`
+
+| Field | Type | Required | Rule |
+|---|---|---|---|
+| `shopId` | string | yes | UUID, made on the device |
+| `shopName` | string | yes | 1 to 100 characters |
+| `country` | string | yes | 2 letters |
+
+Response `{"shopId": string}`. Errors: `401` empty, `403` empty, `400 invalid_shopId|invalid_shopName|invalid_country|invalid_body`, `403 owner_only`, `409 shop_exists`.
+
+### `POST /v1/shops/{shopId}/staff` (bearer, owner of that shop) → `201`
+
+| Field | Type | Required | Rule |
+|---|---|---|---|
+| `name` | string | yes | 1 to 100 characters |
+| `phone` | string | yes | |
+| `tempPin` | string | yes | 6 digits; must be changed at first sign-in |
+
+Response `{"userId": string}`. Errors: `400 invalid_shopId` (path), `401` empty, `403` empty, `400 invalid_name|invalid_phone|invalid_tempPin|invalid_body`, `403 owner_only`, `409 phone_in_use`.
+
+### `POST /v1/shops/{shopId}/staff/{userId}/reset-pin` (bearer, owner of that shop) → `204`, no body
+
+Request `{"tempPin": string}` (required, 6 digits). Ends the salesperson's sessions.
+Errors: `400 invalid_shopId|invalid_userId` (path), `401` empty, `403` empty, `400 invalid_tempPin|invalid_body`, `403 owner_only`, `404 not_found`.
+
+### `GET /v1/devices` (bearer, owner) → `200` array
+
+No request body. Each item (every field always present; `null` where shown):
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | string | the device id |
+| `name` | string | the latest `deviceName` sent |
+| `registeredAt` | integer | |
+| `lastSeenAt` | integer or null | set at registration, so always an integer in practice |
+| `revokedAt` | integer or null | set only when the device is blocked |
+| `users` | object[] | latest sign-in first: `userId` string, `userName` string, `role` string (`owner` if the user owns any shop), `lastLoginAt` integer |
+
+Errors: `401` empty, `403` empty, `403 owner_only`.
+
+### `POST /v1/devices/{id}/revoke` (bearer, owner) → `200`
+
+No request body (any or no `Content-Type`). Response:
+
+| Field | Type | Notes |
+|---|---|---|
+| `endedSessionsFor` | string[] | user ids of the owner's shops whose sessions on the device ended |
+| `deviceBlocked` | boolean | `false` while a user of another shop is linked to the device |
+
+Errors: `400 invalid_deviceId` (path), `401` empty, `403` empty, `403 owner_only`, `404 not_found`.
+
+### `GET /v1/version` (no bearer) → `200`
+
+Response `{"app": string, "quarkus": string}` (`quarkus` is `unknown` if it cannot be read). No errors.
+
+### Health (no bearer, outside `/v1`)
+
+`GET /healthz/live`, `/healthz/ready` (includes the database) and `/healthz` (both):
+`{"status": "UP"|"DOWN", "checks": [{"name": string, "status": "UP"|"DOWN", "data"?: object}]}`,
+`200` when `UP`, `503` when `DOWN`. Liveness has one check, `alive`.
+
 ## Risks for the pilot
 
 1. **Phone numbers are not verified.** Anyone can register any number that is not taken yet.

@@ -1,0 +1,23 @@
+{
+  "method": "POST",
+  "path": "/v1/auth/login",
+  "bearer": null,
+  "request": {
+    "phone": "+233244123456",
+    "pin": "482913",
+    "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
+    "deviceName": "Tecno Spark 10"
+  },
+  "status": 200,
+  "response": {
+    "accessToken": "eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9.eyJpc3MiOiJzdG9yZWtlZXBlciIsInN1YiI6IjVmMGMyZDdlLThhNDEtNGI2ZS05YzNhLTFlMmY0ZDZiOGE5MCIsInJvbGUiOiJvd25lciJ9.Qm9fX2V4YW1wbGVfc2lnbmF0dXJlX25vdF9yZWFs",
+    "accessExpiresAt": 1796026500000,
+    "refreshToken": "Zt8bN2qW5eR1yU7iO3pA9sD4fG6hJ0kL2zX5cV8bN1m",
+    "refreshExpiresAt": 1798617600000,
+    "userId": "5f0c2d7e-8a41-4b6e-9c3a-1e2f4d6b8a90",
+    "role": "owner",
+    "shopIds": ["0193a8c0-0000-7000-8000-0000000000a1"],
+    "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
+    "needsRecoveryCode": false
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "method": "POST",
+  "path": "/v1/auth/refresh",
+  "bearer": null,
+  "request": {
+    "refreshToken": "Zt8bN2qW5eR1yU7iO3pA9sD4fG6hJ0kL2zX5cV8bN1m",
+    "deviceId": "0193a8c0-0000-7000-8000-0000000000d1"
+  },
+  "status": 401,
+  "response": {
+    "error": "invalid_refresh"
+  }
+}

@@ -1,0 +1,344 @@
+package com.storekeeper.api.auth;
+
+import static io.restassured.RestAssured.given;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.JsonNodeType;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.storekeeper.api.access.Role;
+import com.storekeeper.api.access.TestTokens;
+import io.quarkus.test.junit.QuarkusTest;
+import io.restassured.http.ContentType;
+import io.restassured.response.Response;
+import io.restassured.specification.RequestSpecification;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
+import java.lang.reflect.RecordComponent;
+import java.util.Arrays;
+import java.util.Iterator;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Calls every sign-in endpoint with the request in {@code contract/auth/} and checks that the
+ * answer has exactly the fixture's status, field names and JSON types (values may differ).
+ * Ids, phones, PINs and tokens in a fixture request are swapped for live ones before the call.
+ * Request fixtures must name exactly the fields the server reads ({@link AuthApi}).
+ */
+@QuarkusTest
+class AuthContractTest {
+
+    static final ObjectMapper JSON = new ObjectMapper();
+
+    final AuthClient client = new AuthClient();
+
+    // ---------------------------------------------------------------- endpoints
+
+    @Test
+    void registerShop() {
+        ObjectNode f = load("register-shop.json");
+        ObjectNode req = request(f, AuthApi.RegisterShop.class);
+        req.put("phone", AuthClient.newPhone());
+        req.put("shopId", UUID.randomUUID().toString());
+        req.put("deviceId", UUID.randomUUID().toString());
+        check(f, call(f, null, req, Map.of()));
+    }
+
+    @Test
+    void login() {
+        AuthClient.Owner o = client.newOwner();
+        ObjectNode f = load("login.json");
+        ObjectNode req = request(f, AuthApi.Login.class);
+        req.put("phone", o.phone);
+        req.put("pin", AuthClient.PIN);
+        req.put("deviceId", o.deviceId.toString());
+        check(f, call(f, null, req, Map.of()));
+    }
+
+    @Test
+    void refresh() {
+        AuthClient.Owner o = client.newOwner();
+        ObjectNode f = load("refresh.json");
+        ObjectNode req = request(f, AuthApi.RefreshRequest.class);
+        req.put("refreshToken", o.refresh());
+        req.put("deviceId", o.deviceId.toString());
+        check(f, call(f, null, req, Map.of()));
+    }
+
+    @Test
+    void logout() {
+        AuthClient.Owner o = client.newOwner();
+        ObjectNode f = load("logout.json");
+        ObjectNode req = request(f, AuthApi.RefreshRequest.class);
+        req.put("refreshToken", o.refresh());
+        req.put("deviceId", o.deviceId.toString());
+        check(f, call(f, null, req, Map.of()));
+    }
+
+    @Test
+    void recoverOwnerPin() {
+        AuthClient.Owner o = client.newOwner();
+        ObjectNode f = load("recover-owner-pin.json");
+        ObjectNode req = request(f, AuthApi.RecoverOwnerPin.class);
+        req.put("phone", o.phone);
+        req.put("recoveryCode", (String) o.session.get("recoveryCode"));
+        req.put("deviceId", o.deviceId.toString());
+        check(f, call(f, null, req, Map.of()));
+    }
+
+    @Test
+    void changePinOfANewSalesperson() {
+        AuthClient.Owner o = client.newOwner();
+        String phone = AuthClient.newPhone();
+        given().auth().oauth2(o.access()).contentType(ContentType.JSON)
+                .body(Map.of("name", "Kofi", "phone", phone, "tempPin", StaffFixture.TEMP_PIN))
+                .post("/v1/shops/" + o.shopId + "/staff").then().statusCode(201);
+        ObjectNode f = load("change-pin.json");
+        ObjectNode req = request(f, AuthApi.ChangePin.class);
+        req.put("phone", phone);
+        req.put("pin", StaffFixture.TEMP_PIN);
+        req.put("newPin", StaffFixture.NEW_PIN);
+        req.put("deviceId", UUID.randomUUID().toString());
+        check(f, call(f, null, req, Map.of()));
+    }
+
+    @Test
+    void newRecoveryCode() {
+        AuthClient.Owner o = client.newOwner();
+        ObjectNode f = load("new-recovery-code.json");
+        ObjectNode req = request(f, AuthApi.NewRecoveryCode.class);
+        req.put("pin", AuthClient.PIN);
+        check(f, call(f, o.access(), req, Map.of()));
+    }
+
+    @Test
+    void addShop() {
+        AuthClient.Owner o = client.newOwner();
+        ObjectNode f = load("shops.json");
+        ObjectNode req = request(f, AuthApi.NewShop.class);
+        req.put("shopId", UUID.randomUUID().toString());
+        check(f, call(f, o.access(), req, Map.of()));
+    }
+
+    @Test
+    void addStaff() {
+        AuthClient.Owner o = client.newOwner();
+        ObjectNode f = load("staff-create.json");
+        ObjectNode req = request(f, AuthApi.NewStaff.class);
+        req.put("phone", AuthClient.newPhone());
+        check(f, call(f, o.access(), req, Map.of("shopId", o.shopId.toString())));
+    }
+
+    @Test
+    void resetStaffPin() {
+        StaffFixture s = StaffFixture.create(client);
+        ObjectNode f = load("staff-reset-pin.json");
+        ObjectNode req = request(f, AuthApi.ResetPin.class);
+        check(f, call(f, s.owner.access(), req, Map.of("shopId", s.owner.shopId.toString(), "userId", s.userId)));
+    }
+
+    @Test
+    void devices() {
+        AuthClient.Owner o = client.newOwner();
+        ObjectNode f = load("devices.json");
+        check(f, call(f, o.access(), null, Map.of()));
+    }
+
+    @Test
+    void revokeDevice() {
+        StaffFixture s = StaffFixture.create(client);
+        ObjectNode f = load("device-revoke.json");
+        check(f, call(f, s.owner.access(), null, Map.of("id", s.deviceId.toString())));
+    }
+
+    @Test
+    void version() {
+        ObjectNode f = load("version.json");
+        check(f, call(f, null, null, Map.of()));
+    }
+
+    @Test
+    void health() {
+        ObjectNode f = load("health.json");
+        check(f, call(f, null, null, Map.of()));
+    }
+
+    // ---------------------------------------------------------------- errors the client must handle
+
+    @Test
+    void invalidCredentials() {
+        AuthClient.Owner o = client.newOwner();
+        ObjectNode f = load("errors/invalid_credentials.json");
+        ObjectNode req = request(f, AuthApi.Login.class);
+        req.put("phone", o.phone);
+        req.put("pin", "111111");
+        req.put("deviceId", o.deviceId.toString());
+        check(f, call(f, null, req, Map.of()));
+    }
+
+    @Test
+    void locked() {
+        AuthClient.Owner o = client.newOwner();
+        for (int i = 0; i < AuthService.MAX_FAILED; i++) {
+            client.login(o.phone, "111111", o.deviceId).statusCode(401);
+        }
+        ObjectNode f = load("errors/locked.json");
+        ObjectNode req = request(f, AuthApi.Login.class);
+        req.put("phone", o.phone);
+        req.put("pin", AuthClient.PIN);
+        req.put("deviceId", o.deviceId.toString());
+        check(f, call(f, null, req, Map.of()));
+    }
+
+    @Test
+    void rateLimited() {
+        ObjectNode f = load("errors/too_many_attempts.json");
+        ObjectNode req = request(f, AuthApi.Login.class);
+        req.put("phone", AuthClient.newPhone());
+        req.put("deviceId", UUID.randomUUID().toString());
+        for (int i = 0; i < 10; i++) {
+            call(f, null, req, Map.of());
+        }
+        check(f, call(f, null, req, Map.of()));
+    }
+
+    @Test
+    void deviceRevoked() {
+        StaffFixture s = StaffFixture.create(client);
+        given().auth().oauth2(s.owner.access()).post("/v1/devices/" + s.deviceId + "/revoke").then().statusCode(200);
+        ObjectNode f = load("errors/device_revoked.json");
+        ObjectNode req = request(f, AuthApi.Login.class);
+        req.put("phone", s.phone);
+        req.put("pin", StaffFixture.NEW_PIN);
+        req.put("deviceId", s.deviceId.toString());
+        check(f, call(f, null, req, Map.of()));
+    }
+
+    @Test
+    void refreshReused() {
+        AuthClient.Owner o = client.newOwner();
+        client.refresh(o.refresh()).statusCode(200);
+        ObjectNode f = load("errors/refresh_reused.json");
+        ObjectNode req = request(f, AuthApi.RefreshRequest.class);
+        req.put("refreshToken", o.refresh());
+        req.remove("deviceId"); // another device (or none): no grace window
+        check(f, call(f, null, req, Map.of()));
+    }
+
+    @Test
+    void shopNotRegistered() {
+        UUID shop = UUID.randomUUID();
+        ObjectNode f = load("errors/shop_not_registered.json");
+        ObjectNode req = (ObjectNode) f.get("request").deepCopy();
+        req.put("shopId", shop.toString());
+        req.put("batchId", UUID.randomUUID().toString());
+        String token = TestTokens.unregistered(UUID.randomUUID(), Role.OWNER, shop);
+        check(f, call(f, token, req, Map.of()));
+    }
+
+    @Test
+    void notSignedIn() {
+        ObjectNode f = load("errors/not_signed_in.json");
+        check(f, call(f, null, null, Map.of()));
+    }
+
+    @Test
+    void ownerOnly() {
+        StaffFixture s = StaffFixture.create(client);
+        ObjectNode f = load("errors/owner_only.json");
+        check(f, call(f, s.access, null, Map.of()));
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    static ObjectNode load(String name) {
+        try (InputStream in = AuthContractTest.class.getClassLoader().getResourceAsStream("contract/auth/" + name)) {
+            if (in == null) {
+                throw new IllegalArgumentException("no fixture contract/auth/" + name);
+            }
+            return (ObjectNode) JSON.readTree(in);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /** A copy of the fixture request, after checking it names exactly the fields of {@code type}. */
+    static ObjectNode request(ObjectNode fixture, Class<? extends Record> type) {
+        ObjectNode req = (ObjectNode) fixture.get("request").deepCopy();
+        Set<String> expected = new TreeSet<>(Arrays.stream(type.getRecordComponents())
+                .map(RecordComponent::getName).toList());
+        assertEquals(expected, names(req), "request fields of " + fixture.get("path").asText());
+        return req;
+    }
+
+    Response call(ObjectNode fixture, String bearer, JsonNode body, Map<String, String> pathParams) {
+        assertEquals(bearer != null, !fixture.get("bearer").isNull(), "bearer of " + fixture.get("path").asText());
+        RequestSpecification r = client.req();
+        if (bearer != null) {
+            r = r.auth().oauth2(bearer);
+        }
+        if (body != null) {
+            r = r.body(body.toString());
+        }
+        String path = fixture.get("path").asText();
+        for (Map.Entry<String, String> p : pathParams.entrySet()) {
+            path = path.replace("{" + p.getKey() + "}", p.getValue());
+        }
+        assertFalse(path.contains("{"), "unfilled path parameter in " + path);
+        return r.request(fixture.get("method").asText(), path);
+    }
+
+    static void check(ObjectNode fixture, Response res) {
+        String where = fixture.get("method").asText() + " " + fixture.get("path").asText();
+        String body = res.asString();
+        assertEquals(fixture.get("status").asInt(), res.statusCode(), where + " status; body " + body);
+        JsonNode expected = fixture.get("response");
+        if (expected.isNull()) {
+            assertTrue(body == null || body.isEmpty(), where + " has a body: " + body);
+            return;
+        }
+        try {
+            sameShape(expected, JSON.readTree(body), where);
+        } catch (IOException e) {
+            fail(where + " answered no JSON: " + body);
+        }
+    }
+
+    /** Same field names at every depth and the same JSON types; array items all match the fixture's first. */
+    static void sameShape(JsonNode expected, JsonNode actual, String where) {
+        assertEquals(type(expected), type(actual), where + " type; got " + actual);
+        if (expected.isObject()) {
+            assertEquals(names(expected), names(actual), where + " fields");
+            expected.fieldNames().forEachRemaining(n -> sameShape(expected.get(n), actual.get(n), where + "." + n));
+        } else if (expected.isArray() && !expected.isEmpty()) {
+            assertFalse(actual.isEmpty(), where + " is empty, so its items cannot be checked");
+            for (JsonNode item : actual) {
+                sameShape(expected.get(0), item, where + "[]");
+            }
+        }
+    }
+
+    static String type(JsonNode n) {
+        if (n.isIntegralNumber()) {
+            return "integer";
+        }
+        return n.getNodeType() == JsonNodeType.NUMBER ? "decimal" : n.getNodeType().name().toLowerCase();
+    }
+
+    static Set<String> names(JsonNode n) {
+        Set<String> out = new TreeSet<>();
+        for (Iterator<String> it = n.fieldNames(); it.hasNext();) {
+            out.add(it.next());
+        }
+        return out;
+    }
+}

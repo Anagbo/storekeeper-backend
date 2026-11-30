@@ -78,6 +78,7 @@ public class AuthService {
         String deviceName = text(r.deviceName(), "deviceName");
         Instant now = clock.now();
         try (Connection c = dataSource.getConnection()) {
+            requireUsableDevice(c, deviceId);
             UUID userId = UUID.randomUUID();
             if (Sql.update(c, """
                     INSERT INTO app_user (id, phone, pin_hash, name, created_at) VALUES (?, ?, ?, ?, ?)
@@ -150,6 +151,7 @@ public class AuthService {
         try (Connection c = dataSource.getConnection()) {
             User user = checkPin(c, phone, pin, now);
             Access access = access(c, user.id());
+            requireUsableDevice(c, deviceId);
             setPin(c, user.id(), newPin, false);
             revokeUserTokens(c, user.id(), now);
             attachDevice(c, user.id(), deviceId, deviceName, now);
@@ -188,6 +190,7 @@ public class AuthService {
             if (access.role() != Role.OWNER) {
                 throw AuthFailure.invalidCredentials();
             }
+            requireUsableDevice(c, deviceId);
             Sql.update(c, "UPDATE recovery_code SET used_at = ? WHERE user_id = ? AND used_at IS NULL", now, user.id());
             setPin(c, user.id(), newPin, false);
             revokeUserTokens(c, user.id(), now);
@@ -672,18 +675,26 @@ public class AuthService {
                 ON CONFLICT (id) DO NOTHING""", deviceId, name, now, now) == 1) {
             LOG.infof("registered device %s for user %s", deviceId, userId);
         } else {
-            boolean revoked = Boolean.TRUE.equals(Sql.one(c,
-                    "SELECT revoked_at IS NOT NULL FROM device WHERE id = ? FOR UPDATE", rs -> rs.getBoolean(1),
-                    deviceId));
-            if (revoked) {
-                throw new AuthFailure(403, "device_revoked");
-            }
+            requireUsableDevice(c, deviceId);
             Sql.update(c, "UPDATE device SET name = ?, last_seen_at = ? WHERE id = ?", name, now, deviceId);
         }
         Sql.update(c, """
                 INSERT INTO device_user (device_id, user_id, last_login_at) VALUES (?, ?, ?)
                 ON CONFLICT (device_id, user_id) DO UPDATE SET last_login_at = EXCLUDED.last_login_at""",
                 deviceId, userId, now);
+    }
+
+    /**
+     * 403 {@code device_revoked} if the device is blocked. Called before a sign-in writes anything
+     * it should not keep on failure (the services do not roll back on {@link AuthFailure}): a new
+     * user and shop, a new PIN, ended sessions or a used recovery code. Locks the device row, so a
+     * revoke cannot slip in before {@link #attachDevice}.
+     */
+    private static void requireUsableDevice(Connection c, UUID deviceId) throws SQLException {
+        if (Boolean.TRUE.equals(Sql.one(c, "SELECT revoked_at IS NOT NULL FROM device WHERE id = ? FOR UPDATE",
+                rs -> rs.getBoolean(1), deviceId))) {
+            throw new AuthFailure(403, "device_revoked");
+        }
     }
 
     private static void setPin(Connection c, UUID userId, String pin, boolean mustChange) throws SQLException {

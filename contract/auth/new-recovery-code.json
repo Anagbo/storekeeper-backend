@@ -1,0 +1,12 @@
+{
+  "method": "POST",
+  "path": "/v1/auth/new-recovery-code",
+  "bearer": "owner",
+  "request": {
+    "pin": "482913"
+  },
+  "status": 200,
+  "response": {
+    "recoveryCode": "B8WQ-3MZK-T5HN"
+  }
+}

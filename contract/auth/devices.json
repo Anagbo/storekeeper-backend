@@ -1,0 +1,24 @@
+{
+  "method": "GET",
+  "path": "/v1/devices",
+  "bearer": "owner",
+  "request": null,
+  "status": 200,
+  "response": [
+    {
+      "id": "0193a8c0-0000-7000-8000-0000000000d1",
+      "name": "Tecno Spark 10",
+      "registeredAt": 1796021700000,
+      "lastSeenAt": 1796025600000,
+      "revokedAt": null,
+      "users": [
+        {
+          "userId": "5f0c2d7e-8a41-4b6e-9c3a-1e2f4d6b8a90",
+          "userName": "Ama Mensah",
+          "role": "owner",
+          "lastLoginAt": 1796025600000
+        }
+      ]
+    }
+  ]
+}

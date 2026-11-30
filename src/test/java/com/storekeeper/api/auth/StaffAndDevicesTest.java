@@ -135,6 +135,51 @@ class StaffAndDevicesTest {
         client.login(s.phone, StaffFixture.NEW_PIN, UUID.randomUUID()).statusCode(200);
     }
 
+    // ---- a refused sign-in on a revoked device keeps nothing
+
+    /** A salesperson with a blocked phone; returns its id. */
+    UUID revokedDevice(StaffFixture s) {
+        given().auth().oauth2(s.owner.access()).post("/v1/devices/" + s.deviceId + "/revoke")
+                .then().statusCode(200).body("deviceBlocked", equalTo(true));
+        return s.deviceId;
+    }
+
+    @Test
+    void recoveryOnARevokedDeviceKeepsTheRecoveryCode() {
+        StaffFixture s = StaffFixture.create(client);
+        UUID revoked = revokedDevice(s);
+        String code = (String) s.owner.session.get("recoveryCode");
+        client.recover(s.owner.phone, code, "715284", revoked)
+                .statusCode(403).body("error", equalTo("device_revoked"));
+        // The code still works, the PIN is unchanged and the owner's sessions live on.
+        client.refresh(s.owner.refresh()).statusCode(200).body("needsRecoveryCode", equalTo(false));
+        client.recover(s.owner.phone, code, "715284", s.owner.deviceId).statusCode(200)
+                .body("recoveryCode", notNullValue());
+    }
+
+    @Test
+    void pinChangeOnARevokedDeviceChangesNothing() {
+        StaffFixture s = StaffFixture.create(client);
+        UUID revoked = revokedDevice(s);
+        client.changePin(s.owner.phone, AuthClient.PIN, "715284", revoked)
+                .statusCode(403).body("error", equalTo("device_revoked"));
+        client.refresh(s.owner.refresh()).statusCode(200);
+        client.login(s.owner.phone, AuthClient.PIN, s.owner.deviceId).statusCode(200);
+        client.login(s.owner.phone, "715284", s.owner.deviceId).statusCode(401);
+    }
+
+    @Test
+    void registrationOnARevokedDeviceCreatesNothing() {
+        StaffFixture s = StaffFixture.create(client);
+        UUID revoked = revokedDevice(s);
+        String phone = AuthClient.newPhone();
+        UUID shop = UUID.randomUUID();
+        client.register(phone, AuthClient.PIN, shop, revoked)
+                .statusCode(403).body("error", equalTo("device_revoked"));
+        client.login(phone, AuthClient.PIN, UUID.randomUUID()).statusCode(401);
+        client.register(phone, AuthClient.PIN, shop, UUID.randomUUID()).statusCode(201);
+    }
+
     @Test
     void anOwnerSeesNoOtherOwnersDevices() {
         AuthClient.Owner a = client.newOwner();

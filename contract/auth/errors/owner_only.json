@@ -1,0 +1,8 @@
+{
+  "method": "GET",
+  "path": "/v1/devices",
+  "bearer": "salesperson",
+  "request": null,
+  "status": 403,
+  "response": null
+}

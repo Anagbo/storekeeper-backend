@@ -1,0 +1,11 @@
+{
+  "method": "GET",
+  "path": "/v1/version",
+  "bearer": null,
+  "request": null,
+  "status": 200,
+  "response": {
+    "app": "1.0.0-SNAPSHOT",
+    "quarkus": "3.40.0"
+  }
+}

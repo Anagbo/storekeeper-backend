@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/v1/sync/push",
+  "bearer": "owner",
+  "request": {
+    "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
+    "batchId": "0193a8c0-0000-7000-8000-0000000000b1",
+    "shopId": "0193a8c0-0000-7000-8000-0000000000a9",
+    "events": [],
+    "things": []
+  },
+  "status": 404,
+  "response": {
+    "error": "shop_not_registered"
+  }
+}
