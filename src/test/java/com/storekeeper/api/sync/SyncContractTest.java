@@ -468,7 +468,8 @@ class SyncContractTest {
     void cacheFieldListMatchesTheContract() {
         assertEquals(Set.of("totalDebtPesewas"), CacheFields.forKind("customer"));
         assertEquals(Set.of("amountPesewas", "status", "installmentsRemaining", "totalInstallments",
-                "installmentPaymentCarryPesewas", "nextDueDate", "total_owed"), CacheFields.forKind("debt"));
+                "installmentPaymentCarryPesewas", "nextDueDate", "isInstallmentPlan", "total_owed"),
+                CacheFields.forKind("debt"));
         assertEquals(Set.of("onHandMilli"), CacheFields.forKind("product"));
         assertTrue(CacheFields.forKind("supplier").isEmpty());
     }

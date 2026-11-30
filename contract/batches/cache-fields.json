@@ -29,7 +29,8 @@
         "installmentsRemaining": 5,
         "totalInstallments": 5,
         "installmentPaymentCarryPesewas": 0,
-        "nextDueDate": "2026-12-07"
+        "nextDueDate": "2026-12-07",
+        "isInstallmentPlan": true
       }
     },
     {
