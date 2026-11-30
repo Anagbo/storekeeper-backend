@@ -1,0 +1,16 @@
+{
+  "method": "GET",
+  "path": "/healthz/live",
+  "bearer": null,
+  "request": null,
+  "status": 200,
+  "response": {
+    "status": "UP",
+    "checks": [
+      {
+        "name": "alive",
+        "status": "UP"
+      }
+    ]
+  }
+}

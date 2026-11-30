@@ -1,0 +1,10 @@
+{
+  "method": "POST",
+  "path": "/v1/shops/{shopId}/staff/{userId}/reset-pin",
+  "bearer": "owner",
+  "request": {
+    "tempPin": "592046"
+  },
+  "status": 204,
+  "response": null
+}

@@ -1,0 +1,15 @@
+{
+  "method": "POST",
+  "path": "/v1/auth/login",
+  "bearer": null,
+  "request": {
+    "phone": "+233244123456",
+    "pin": "111111",
+    "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
+    "deviceName": "Tecno Spark 10"
+  },
+  "status": 429,
+  "response": {
+    "error": "too_many_attempts"
+  }
+}
