@@ -1,0 +1,18 @@
+{
+  "id": "0193a8c0-0000-7000-8000-000000000201",
+  "shopId": "0193a8c0-0000-7000-8000-0000000000a1",
+  "kind": "product",
+  "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
+  "at": "2026-11-30T07:00:00Z",
+  "changes": {
+    "name": "Milo 400g",
+    "defaultPricePesewas": 1200,
+    "costPricePesewas": 900,
+    "active": true,
+    "unit": "piece",
+    "trackStock": true,
+    "lowStockAtMilli": 2000,
+    "createdAt": "2026-11-30T07:00:00Z",
+    "deletedAt": null
+  }
+}

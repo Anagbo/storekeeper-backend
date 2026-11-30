@@ -1,0 +1,25 @@
+{
+  "id": "0193a8c0-0000-7000-8000-000000000101",
+  "shopId": "0193a8c0-0000-7000-8000-0000000000a1",
+  "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
+  "actorId": "0193a8c0-0000-7000-8000-0000000000c1",
+  "type": "transaction",
+  "v": 1,
+  "createdAt": "2026-11-30T08:00:00.120Z",
+  "reversalOf": null,
+  "payload": {
+    "customerId": "0193a8c0-0000-7000-8000-000000000301",
+    "debtId": "0193a8c0-0000-7000-8000-000000000401",
+    "amountPesewas": 2400,
+    "signedAmountPesewas": 2400,
+    "items": [
+      {
+        "productId": "0193a8c0-0000-7000-8000-000000000201",
+        "quantityMilli": 2000,
+        "unitPricePesewas": 1200,
+        "stockBeforeMilli": 5000,
+        "soldBelowZero": false
+      }
+    ]
+  }
+}

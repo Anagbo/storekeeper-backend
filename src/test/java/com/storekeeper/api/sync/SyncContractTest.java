@@ -1,0 +1,451 @@
+package com.storekeeper.api.sync;
+
+import static io.restassured.RestAssured.given;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.storekeeper.api.access.TestTokens;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.composite.CompositeMeterRegistry;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import io.quarkus.test.junit.QuarkusTest;
+import io.restassured.http.ContentType;
+import jakarta.inject.Inject;
+import java.io.IOException;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Random;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.junit.jupiter.api.Test;
+
+/** Push and pull against the shared fixtures in contract/. Each test uses its own shop. */
+@QuarkusTest
+class SyncContractTest {
+
+    @Inject
+    MeterRegistry metrics;
+
+    final UUID shop = UUID.randomUUID();
+    final UUID deviceA = UUID.fromString("0193a8c0-0000-7000-8000-0000000000d1");
+    final UUID deviceB = UUID.fromString("0193a8c0-0000-7000-8000-0000000000d2");
+    final String owner = TestTokens.owner(shop);
+
+    // ---- helpers -------------------------------------------------------------------
+
+    JsonNode push(String token, ObjectNode batch) {
+        return json(given().auth().oauth2(token).contentType(ContentType.JSON).body(batch.toString())
+                .post("/v1/sync/push").then().statusCode(200).extract().asString());
+    }
+
+    JsonNode push(ObjectNode batch) {
+        return push(owner, batch);
+    }
+
+    JsonNode pull(String token, long since, int limit) {
+        return json(given().auth().oauth2(token)
+                .queryParam("shopId", shop.toString()).queryParam("since", since).queryParam("limit", limit)
+                .get("/v1/sync/pull").then().statusCode(200).extract().asString());
+    }
+
+    JsonNode pullAll(String token) {
+        return pull(token, 0, 500);
+    }
+
+    static JsonNode json(String s) {
+        try {
+            return Fixtures.JSON.readTree(s);
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    static List<String> ids(JsonNode arr) {
+        List<String> out = new ArrayList<>();
+        arr.forEach(n -> out.add(n.has("id") ? n.get("id").asText() : n.asText()));
+        return out;
+    }
+
+    List<ObjectNode> allEvents() {
+        return Fixtures.EVENTS.stream().map(t -> Fixtures.record("events/" + t + ".json", shop)).toList();
+    }
+
+    List<ObjectNode> allThings() {
+        return Fixtures.THINGS.stream().map(k -> {
+            ObjectNode n = Fixtures.record("things/" + k + ".json", shop);
+            if (k.equals("shop")) {
+                n.put("id", shop.toString());
+            }
+            return n;
+        }).toList();
+    }
+
+    JsonNode thing(JsonNode pull, String id) {
+        for (JsonNode t : pull.get("things")) {
+            if (t.get("id").asText().equals(id)) {
+                return t;
+            }
+        }
+        throw new AssertionError("thing " + id + " not pulled");
+    }
+
+    // ---- round trip and idempotency ---------------------------------------------
+
+    @Test
+    void pushThenPullRoundTripsEveryRecordType() {
+        List<ObjectNode> events = allEvents();
+        List<ObjectNode> things = allThings();
+        JsonNode res = push(Fixtures.batch(shop, deviceA, events, things));
+        assertEquals(11, res.get("acceptedIds").size(), res.toString());
+        assertEquals(0, res.get("rejected").size(), res.toString());
+
+        JsonNode pulled = pullAll(owner);
+        assertFalse(pulled.get("hasMore").asBoolean());
+        assertEquals(res.get("cursor").asLong(), pulled.get("cursor").asLong());
+
+        assertEquals(ids(Fixtures.JSON.valueToTree(events)), ids(pulled.get("events")));
+        for (int i = 0; i < events.size(); i++) {
+            ObjectNode sent = events.get(i);
+            JsonNode got = pulled.get("events").get(i);
+            for (String f : List.of("id", "shopId", "deviceId", "actorId", "type", "v", "createdAt", "reversalOf", "payload")) {
+                assertEquals(sent.get(f), got.get(f), sent.get("type") + "." + f);
+            }
+            assertTrue(got.hasNonNull("receivedAt"));
+        }
+        for (ObjectNode sent : things) {
+            JsonNode got = thing(pulled, sent.get("id").asText());
+            ObjectNode expected = ((ObjectNode) sent.get("changes")).deepCopy();
+            expected.remove("deletedAt");
+            assertEquals(expected, got.get("data"), sent.get("kind").asText());
+            assertEquals(sent.get("kind"), got.get("kind"));
+            assertEquals(sent.get("at").asText(), got.get("updatedAt").asText());
+            assertTrue(got.get("deletedAt").isNull());
+        }
+        long last = 0;
+        for (JsonNode n : pulled.get("events")) {
+            assertTrue(n.get("seq").asLong() > last, "events in seq order");
+            last = n.get("seq").asLong();
+        }
+    }
+
+    @Test
+    void repeatedBatchChangesNothing() {
+        ObjectNode batch = Fixtures.batch(shop, deviceA, allEvents(), allThings());
+        JsonNode first = push(batch);
+        JsonNode before = pullAll(owner);
+        JsonNode second = push(batch);
+        assertEquals(first.get("acceptedIds"), second.get("acceptedIds"));
+        assertEquals(0, second.get("rejected").size());
+        assertEquals(first.get("cursor"), second.get("cursor"));
+        JsonNode after = pullAll(owner);
+        assertEquals(before.get("cursor"), after.get("cursor"));
+        assertEquals(before.get("things"), after.get("things"));
+        assertEquals(ids(before.get("events")), ids(after.get("events")));
+    }
+
+    @Test
+    void sameEventIdWithDifferentContentIsRejected() {
+        ObjectNode payment = Fixtures.record("events/payment.json", shop);
+        push(Fixtures.batch(shop, deviceA, List.of(payment), List.of()));
+        ObjectNode tampered = payment.deepCopy();
+        ((ObjectNode) tampered.get("payload")).put("amountPesewas", 99999);
+        JsonNode res = push(Fixtures.batch(shop, deviceA, List.of(tampered), List.of()));
+        assertEquals(0, res.get("acceptedIds").size());
+        assertEquals("conflict", res.get("rejected").get(0).get("reason").asText());
+        assertEquals(payment.get("id"), res.get("rejected").get(0).get("id"));
+        assertEquals(1000, pullAll(owner).get("events").get(0).get("payload").get("amountPesewas").asInt());
+    }
+
+    // ---- merge ---------------------------------------------------------------------
+
+    void assertScenario(ObjectNode scenario, JsonNode got) {
+        JsonNode expected = scenario.get("expected");
+        assertEquals(expected.get("data"), got.get("data"));
+        assertEquals(expected.get("updatedAt"), got.get("updatedAt"));
+        assertEquals(expected.get("deletedAt"), got.get("deletedAt"));
+    }
+
+    @Test
+    void twoDevicesEditingOneProductOfflineMergeTheSameInBothOrders() {
+        ObjectNode scenario = Fixtures.load("batches/merge-two-devices-product.json");
+        UUID ab = UUID.randomUUID();
+        UUID ba = UUID.randomUUID();
+        List<ObjectNode> forAb = Fixtures.scenarioChanges(scenario, shop, ab);
+        List<ObjectNode> forBa = Fixtures.scenarioChanges(scenario, shop, ba);
+        String a = deviceA.toString();
+        List<ObjectNode> aOnlyAb = forAb.stream().filter(c -> c.get("deviceId").asText().equals(a)).toList();
+        List<ObjectNode> bOnlyAb = forAb.stream().filter(c -> !c.get("deviceId").asText().equals(a)).toList();
+        List<ObjectNode> aOnlyBa = forBa.stream().filter(c -> c.get("deviceId").asText().equals(a)).toList();
+        List<ObjectNode> bOnlyBa = forBa.stream().filter(c -> !c.get("deviceId").asText().equals(a)).toList();
+
+        push(Fixtures.batch(shop, deviceA, List.of(), aOnlyAb));
+        push(Fixtures.batch(shop, deviceB, List.of(), bOnlyAb));
+        push(Fixtures.batch(shop, deviceB, List.of(), bOnlyBa));
+        push(Fixtures.batch(shop, deviceA, List.of(), aOnlyBa));
+
+        JsonNode pulled = pullAll(owner);
+        JsonNode one = thing(pulled, ab.toString());
+        JsonNode two = thing(pulled, ba.toString());
+        assertScenario(scenario, one);
+        assertScenario(scenario, two);
+        assertEquals(one.get("fieldClock"), two.get("fieldClock"));
+    }
+
+    @Test
+    void mergeOverHttpIsIdempotentAndCommutative() {
+        ObjectNode scenario = Fixtures.load("batches/merge-two-devices-product.json");
+        Random rnd = new Random(42);
+        JsonNode firstClock = null;
+        List<UUID> things = new ArrayList<>();
+        for (int round = 0; round < 12; round++) {
+            UUID id = UUID.randomUUID();
+            things.add(id);
+            List<ObjectNode> changes = new ArrayList<>(Fixtures.scenarioChanges(scenario, shop, id));
+            Collections.shuffle(changes, rnd);
+            for (ObjectNode c : changes) {
+                UUID dev = UUID.fromString(c.get("deviceId").asText());
+                push(Fixtures.batch(shop, dev, List.of(), List.of(c)));
+            }
+            long cursor = pullAll(owner).get("cursor").asLong();
+            push(Fixtures.batch(shop, deviceA, List.of(), changes)); // everything again, one batch
+            assertEquals(cursor, pullAll(owner).get("cursor").asLong(), "a repeat must not renew seq");
+        }
+        JsonNode pulled = pullAll(owner);
+        for (UUID id : things) {
+            JsonNode got = thing(pulled, id.toString());
+            assertScenario(scenario, got);
+            if (firstClock == null) {
+                firstClock = got.get("fieldClock");
+            }
+            assertEquals(firstClock, got.get("fieldClock"));
+        }
+    }
+
+    @Test
+    void tombstoneBeatsAnOlderUpdate() {
+        ObjectNode scenario = Fixtures.load("batches/tombstone-vs-older-update.json");
+        UUID id = UUID.randomUUID();
+        for (ObjectNode c : Fixtures.scenarioChanges(scenario, shop, id)) {
+            push(Fixtures.batch(shop, UUID.fromString(c.get("deviceId").asText()), List.of(), List.of(c)));
+        }
+        assertScenario(scenario, thing(pullAll(owner), id.toString()));
+    }
+
+    // ---- concurrency -------------------------------------------------------------
+
+    @Test
+    void twoDevicesPushingAtOnceWhileAThirdPullsNeverSkipASeq() throws Exception {
+        int batchesPerDevice = 25;
+        int eventsPerBatch = 4;
+        Set<String> pushed = ConcurrentHashSetOf();
+        ConcurrentLinkedQueue<JsonNode> seen = new ConcurrentLinkedQueue<>();
+        AtomicBoolean done = new AtomicBoolean(false);
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(3);
+        try {
+            List<Future<?>> pushers = new ArrayList<>();
+            for (UUID device : List.of(deviceA, deviceB)) {
+                pushers.add(pool.submit(() -> {
+                    start.await();
+                    for (int b = 0; b < batchesPerDevice; b++) {
+                        List<ObjectNode> events = new ArrayList<>();
+                        for (int i = 0; i < eventsPerBatch; i++) {
+                            ObjectNode e = Fixtures.record("events/payment.json", shop);
+                            e.put("deviceId", device.toString());
+                            events.add(e);
+                            pushed.add(e.get("id").asText());
+                        }
+                        push(Fixtures.batch(shop, device, events, List.of()));
+                    }
+                    return null;
+                }));
+            }
+            Future<Long> puller = pool.submit(() -> {
+                start.await();
+                long cursor = 0;
+                while (true) {
+                    boolean finished = done.get();
+                    JsonNode page = pull(owner, cursor, 7);
+                    page.get("events").forEach(seen::add);
+                    cursor = page.get("cursor").asLong();
+                    if (finished && !page.get("hasMore").asBoolean()) {
+                        return cursor;
+                    }
+                }
+            });
+            start.countDown();
+            for (Future<?> f : pushers) {
+                f.get(120, TimeUnit.SECONDS);
+            }
+            done.set(true);
+            puller.get(120, TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+
+        List<String> seenIds = new ArrayList<>();
+        long last = 0;
+        for (JsonNode e : seen) {
+            long seq = e.get("seq").asLong();
+            assertTrue(seq > last, "seq went backwards or repeated: " + seq + " after " + last);
+            last = seq;
+            seenIds.add(e.get("id").asText());
+        }
+        assertEquals(batchesPerDevice * eventsPerBatch * 2, pushed.size());
+        assertEquals(seenIds.size(), new HashSet<>(seenIds).size(), "an event was pulled twice");
+        assertEquals(pushed, new HashSet<>(seenIds), "the puller skipped records");
+    }
+
+    static Set<String> ConcurrentHashSetOf() {
+        return java.util.concurrent.ConcurrentHashMap.newKeySet();
+    }
+
+    // ---- access and role filter ----------------------------------------------------
+
+    @Test
+    void recordsForAShopNotInTheTokenAreRejected() {
+        UUID other = UUID.randomUUID();
+        ObjectNode foreign = Fixtures.record("events/payment.json", other);
+        ObjectNode mine = Fixtures.record("events/payment.json", shop);
+        JsonNode res = push(Fixtures.batch(shop, deviceA, List.of(foreign, mine), List.of()));
+        assertEquals(List.of(mine.get("id").asText()), ids(res.get("acceptedIds")));
+        assertEquals("shop_not_allowed", res.get("rejected").get(0).get("reason").asText());
+
+        UUID second = UUID.randomUUID();
+        ObjectNode elsewhere = Fixtures.record("events/payment.json", second);
+        JsonNode res2 = push(TestTokens.owner(shop, second), Fixtures.batch(shop, deviceA, List.of(elsewhere), List.of()));
+        assertEquals("shop_mismatch", res2.get("rejected").get(0).get("reason").asText());
+
+        given().auth().oauth2(owner).contentType(ContentType.JSON)
+                .body(Fixtures.batch(other, deviceA, List.of(), List.of()).toString())
+                .post("/v1/sync/push").then().statusCode(403);
+        given().auth().oauth2(owner).queryParam("shopId", other.toString())
+                .get("/v1/sync/pull").then().statusCode(403);
+    }
+
+    @Test
+    void salespersonPullHidesOwnerOnlyData() {
+        ObjectNode product = Fixtures.record("things/product.json", shop);
+        push(Fixtures.batch(shop, deviceA, List.of(), List.of(product)));
+        String id = product.get("id").asText();
+
+        JsonNode asOwner = thing(pullAll(owner), id);
+        assertEquals(900, asOwner.get("data").get("costPricePesewas").asInt());
+        assertTrue(asOwner.get("fieldClock").has("costPricePesewas"));
+
+        JsonNode asSales = thing(pullAll(TestTokens.salesperson(shop)), id);
+        assertFalse(asSales.get("data").has("costPricePesewas"));
+        assertFalse(asSales.get("fieldClock").has("costPricePesewas"));
+        assertEquals(1200, asSales.get("data").get("defaultPricePesewas").asInt());
+    }
+
+    // ---- validation ----------------------------------------------------------------
+
+    /** The app has no registry backend yet, so meters are no-ops; give the composite an in-memory one. */
+    void ensureInMemoryRegistry() {
+        if (metrics instanceof CompositeMeterRegistry composite
+                && composite.getRegistries().stream().noneMatch(SimpleMeterRegistry.class::isInstance)) {
+            composite.add(new SimpleMeterRegistry());
+        }
+    }
+
+    double stripped(String kind, String field) {
+        Counter c = metrics.find("sync.push.cache.stripped").tags("kind", kind, "field", field).counter();
+        return c == null ? 0 : c.count();
+    }
+
+    @Test
+    void cacheFieldsAreStrippedAndCounted() {
+        ObjectNode batch = Fixtures.load("batches/cache-fields.json");
+        ObjectNode expectedData = (ObjectNode) batch.remove("expectedData");
+        batch.remove("description");
+        batch.put("shopId", shop.toString());
+        batch.put("batchId", UUID.randomUUID().toString());
+        List<String[]> renames = new ArrayList<>();
+        for (JsonNode t : batch.get("things")) {
+            String fresh = UUID.randomUUID().toString();
+            renames.add(new String[] {t.get("id").asText(), fresh});
+            ((ObjectNode) t).put("id", fresh);
+            ((ObjectNode) t).put("shopId", shop.toString());
+        }
+        ensureInMemoryRegistry();
+        double before = stripped("customer", "totalDebtPesewas");
+        JsonNode res = push(batch);
+        assertEquals(3, res.get("acceptedIds").size(), res.toString());
+        assertEquals(before + 1, stripped("customer", "totalDebtPesewas"));
+
+        JsonNode pulled = pullAll(owner);
+        for (String[] r : renames) {
+            JsonNode got = thing(pulled, r[1]);
+            assertEquals(expectedData.get(r[0]), got.get("data"));
+            expectedData.get(r[0]).fieldNames().forEachRemaining(f -> assertTrue(got.get("fieldClock").has(f)));
+            assertEquals(expectedData.get(r[0]).size(), got.get("fieldClock").size(), "no clock for cache fields");
+        }
+    }
+
+    @Test
+    void aClockAWeekAheadIsRejected() {
+        String weekAhead = Instant.now().plus(7, ChronoUnit.DAYS).toString();
+        ObjectNode event = Fixtures.record("events/payment.json", shop);
+        event.put("createdAt", weekAhead);
+        ObjectNode thing = Fixtures.record("things/customer.json", shop);
+        thing.put("at", weekAhead);
+        ObjectNode ok = Fixtures.record("events/payment.json", shop);
+        ok.put("createdAt", Instant.now().plus(1, ChronoUnit.HOURS).toString());
+        JsonNode res = push(Fixtures.batch(shop, deviceA, List.of(event, ok), List.of(thing)));
+        assertEquals(List.of(ok.get("id").asText()), ids(res.get("acceptedIds")));
+        assertEquals(List.of("future_time", "future_time"), res.get("rejected").findValuesAsText("reason"));
+    }
+
+    @Test
+    void nonIntegerMoneyAndUnknownTypeOrKindAreRejected() {
+        ObjectNode decimal = Fixtures.record("events/transaction.json", shop);
+        ((ObjectNode) decimal.get("payload").get("items").get(0)).put("unitPricePesewas", 12.5);
+        ObjectNode stringMoney = Fixtures.record("things/product.json", shop);
+        ((ObjectNode) stringMoney.get("changes")).put("defaultPricePesewas", "1200");
+        ObjectNode unknownType = Fixtures.record("events/payment.json", shop);
+        unknownType.put("type", "reviewFlag");
+        ObjectNode unknownKind = Fixtures.record("things/customer.json", shop);
+        unknownKind.put("kind", "settings");
+        JsonNode res = push(Fixtures.batch(shop, deviceA, List.of(decimal, unknownType), List.of(stringMoney, unknownKind)));
+        assertEquals(0, res.get("acceptedIds").size());
+        assertEquals(List.of("non_integer_money", "unknown_type", "non_integer_money", "unknown_kind"),
+                res.get("rejected").findValuesAsText("reason"));
+    }
+
+    @Test
+    void batchLimitsAre200RecordsAnd256Kilobytes() {
+        List<ObjectNode> many = new ArrayList<>();
+        for (int i = 0; i < 201; i++) {
+            many.add(Fixtures.record("events/reminder.json", shop));
+        }
+        given().auth().oauth2(owner).contentType(ContentType.JSON)
+                .body(Fixtures.batch(shop, deviceA, many, List.of()).toString())
+                .post("/v1/sync/push").then().statusCode(413);
+        assertEquals(0, pullAll(owner).get("events").size(), "nothing from a refused batch is stored");
+
+        JsonNode res = push(Fixtures.batch(shop, deviceA, many.subList(0, 200), List.of()));
+        assertEquals(200, res.get("acceptedIds").size());
+
+        ObjectNode big = Fixtures.record("events/reminder.json", shop);
+        ((ObjectNode) big.get("payload")).put("note", "x".repeat(SyncResource.MAX_BYTES));
+        given().auth().oauth2(owner).contentType(ContentType.JSON)
+                .body(Fixtures.batch(shop, deviceA, List.of(big), List.of()).toString())
+                .post("/v1/sync/push").then().statusCode(413);
+    }
+}

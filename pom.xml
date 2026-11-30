@@ -93,6 +93,16 @@
     </dependencies>
 
     <build>
+        <testResources>
+            <testResource>
+                <directory>src/test/resources</directory>
+            </testResource>
+            <!-- Shared sync fixtures (also used by the PWA): on the test classpath as contract/... -->
+            <testResource>
+                <directory>contract</directory>
+                <targetPath>contract</targetPath>
+            </testResource>
+        </testResources>
         <plugins>
             <plugin>
                 <groupId>${quarkus.platform.group-id}</groupId>

@@ -1,0 +1,43 @@
+{
+  "description": "Two devices edit one product offline. Different fields both survive; the same field goes to the later at; equal at is broken by the larger deviceId. Any push order gives the same result.",
+  "id": "0193a8c0-0000-7000-8000-000000000202",
+  "shopId": "0193a8c0-0000-7000-8000-0000000000a1",
+  "kind": "product",
+  "changes": [
+    {
+      "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
+      "at": "2026-11-30T07:00:00Z",
+      "changes": { "name": "Sugar 1kg", "defaultPricePesewas": 1500, "active": true, "createdAt": "2026-11-30T07:00:00Z" }
+    },
+    {
+      "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
+      "at": "2026-11-30T09:00:00Z",
+      "changes": { "defaultPricePesewas": 1600 }
+    },
+    {
+      "deviceId": "0193a8c0-0000-7000-8000-0000000000d2",
+      "at": "2026-11-30T08:00:00Z",
+      "changes": { "defaultPricePesewas": 1550, "name": "Sugar (1 kg)" }
+    },
+    {
+      "deviceId": "0193a8c0-0000-7000-8000-0000000000d2",
+      "at": "2026-11-30T09:00:00Z",
+      "changes": { "active": false }
+    },
+    {
+      "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
+      "at": "2026-11-30T09:00:00Z",
+      "changes": { "active": true }
+    }
+  ],
+  "expected": {
+    "data": {
+      "name": "Sugar (1 kg)",
+      "defaultPricePesewas": 1600,
+      "active": false,
+      "createdAt": "2026-11-30T07:00:00Z"
+    },
+    "updatedAt": "2026-11-30T09:00:00Z",
+    "deletedAt": null
+  }
+}
