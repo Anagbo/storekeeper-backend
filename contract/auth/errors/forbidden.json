@@ -4,5 +4,7 @@
   "bearer": "salesperson",
   "request": null,
   "status": 403,
-  "response": null
+  "response": {
+    "error": "forbidden"
+  }
 }

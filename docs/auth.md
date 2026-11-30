@@ -55,12 +55,8 @@ fields are ignored. "Bearer" means `Authorization: Bearer <accessToken>`.
 
 ### Error bodies
 
-| Status | Body | When |
-|---|---|---|
-| 400, 401, 403, 404, 409, 429 | `{"error": "<code>"}` | every refusal listed below |
-| 401 | **empty** | bearer endpoint called without a token, or with an expired, tampered or wrong-issuer one |
-| 403 | **empty** | bearer endpoint called with a salesperson token, or (staff endpoints) a `shopId` not in the token |
-
+Every error, from every endpoint (sync included), has the body `{"error": "<code>"}`. Status and
+code go together as in the table below; nothing in an error body echoes the token or the request.
 `error` is always a string. A missing body is `400 invalid_body`. A field that is missing, empty or
 malformed is `400 invalid_<field>` (the field name as in the request, e.g. `invalid_newPin`). A
 request that is not JSON at all gets the framework's 400, which is not part of this contract.
@@ -74,7 +70,9 @@ Codes the client must handle:
 | `invalid_refresh` | 401 | refresh token unknown, expired, revoked, **reused** after rotation (the whole sign-in ends), its device revoked, or user disabled. The client signs in again with the PIN |
 | `pin_change_required` | 403 | the PIN is a temp PIN: call `change-pin` |
 | `device_revoked` | 403 | this `deviceId` was revoked by an owner; nobody can sign in on it |
-| `owner_only` | 403 | the token says owner but the database no longer does |
+| `unauthorized` | 401 | bearer endpoint called without a token, or with an expired, tampered, wrong-issuer or incomplete one (a claim missing, an unknown role). Sends `WWW-Authenticate: Bearer`. The client refreshes, then signs in again |
+| `forbidden` | 403 | the token is valid but its role or shops do not allow the call: a salesperson token on an owner endpoint, or a `shopId` (path, query or push body) not in the token |
+| `owner_only` | 403 | the token says owner but the database no longer does. Treat it like `forbidden` |
 | `not_found` | 404 | reset-pin: the user is not a salesperson of that shop; revoke: no user of the owner's shops is on that device |
 | `shop_not_registered` | 404 | `POST /v1/sync/push` for a shop that was never registered |
 | `registration_failed` | 409 | register-shop: the phone or the `shopId` already exists |
@@ -150,7 +148,7 @@ Errors: `400 invalid_phone|invalid_newPin|invalid_deviceId|invalid_deviceName|in
 ### `POST /v1/auth/new-recovery-code` (bearer, owner) → `200`
 
 Request `{"pin": string}` (required, 6 digits). Response `{"recoveryCode": string}`.
-Errors: `401` empty, `403` empty (salesperson token), `400 invalid_pin|invalid_body`, `401 invalid_credentials`, `403 pin_change_required`, `403 owner_only`, `429 too_many_attempts`.
+Errors: `401 unauthorized`, `403 forbidden` (salesperson token), `400 invalid_pin|invalid_body`, `401 invalid_credentials`, `403 pin_change_required`, `403 owner_only`, `429 too_many_attempts`.
 
 ### `POST /v1/auth/refresh` (no bearer) → `200` Session
 
@@ -174,7 +172,7 @@ Errors: `400 invalid_body`.
 | `shopName` | string | yes | 1 to 100 characters |
 | `country` | string | yes | 2 letters |
 
-Response `{"shopId": string}`. Errors: `401` empty, `403` empty, `400 invalid_shopId|invalid_shopName|invalid_country|invalid_body`, `403 owner_only`, `409 shop_exists`.
+Response `{"shopId": string}`. Errors: `401 unauthorized`, `403 forbidden` (salesperson token), `400 invalid_shopId|invalid_shopName|invalid_country|invalid_body`, `403 owner_only`, `409 shop_exists`.
 
 ### `POST /v1/shops/{shopId}/staff` (bearer, owner of that shop) → `201`
 
@@ -184,12 +182,12 @@ Response `{"shopId": string}`. Errors: `401` empty, `403` empty, `400 invalid_sh
 | `phone` | string | yes | |
 | `tempPin` | string | yes | 6 digits; must be changed at first sign-in |
 
-Response `{"userId": string}`. Errors: `400 invalid_shopId` (path), `401` empty, `403` empty, `400 invalid_name|invalid_phone|invalid_tempPin|invalid_body`, `403 owner_only`, `409 phone_in_use`.
+Response `{"userId": string}`. Errors: `401 unauthorized`, `400 invalid_shopId` (path), `403 forbidden` (salesperson token, or `shopId` not in the token), `400 invalid_name|invalid_phone|invalid_tempPin|invalid_body`, `403 owner_only`, `409 phone_in_use`.
 
 ### `POST /v1/shops/{shopId}/staff/{userId}/reset-pin` (bearer, owner of that shop) → `204`, no body
 
 Request `{"tempPin": string}` (required, 6 digits). Ends the salesperson's sessions.
-Errors: `400 invalid_shopId|invalid_userId` (path), `401` empty, `403` empty, `400 invalid_tempPin|invalid_body`, `403 owner_only`, `404 not_found`.
+Errors: `401 unauthorized`, `400 invalid_shopId|invalid_userId` (path), `403 forbidden` (salesperson token, or `shopId` not in the token), `400 invalid_tempPin|invalid_body`, `403 owner_only`, `404 not_found`.
 
 ### `GET /v1/devices` (bearer, owner) → `200` array
 
@@ -204,7 +202,7 @@ No request body. Each item (every field always present; `null` where shown):
 | `revokedAt` | integer or null | set only when the device is blocked |
 | `users` | object[] | latest sign-in first: `userId` string, `userName` string, `role` string (`owner` if the user owns any shop), `lastLoginAt` integer |
 
-Errors: `401` empty, `403` empty, `403 owner_only`.
+Errors: `401 unauthorized`, `403 forbidden` (salesperson token), `403 owner_only`.
 
 ### `POST /v1/devices/{id}/revoke` (bearer, owner) → `200`
 
@@ -215,7 +213,7 @@ No request body (any or no `Content-Type`). Response:
 | `endedSessionsFor` | string[] | user ids of the owner's shops whose sessions on the device ended |
 | `deviceBlocked` | boolean | `false` while a user of another shop is linked to the device |
 
-Errors: `400 invalid_deviceId` (path), `401` empty, `403` empty, `403 owner_only`, `404 not_found`.
+Errors: `401 unauthorized`, `400 invalid_deviceId` (path), `403 forbidden` (salesperson token), `403 owner_only`, `404 not_found`.
 
 ### `GET /v1/version` (no bearer) → `200`
 

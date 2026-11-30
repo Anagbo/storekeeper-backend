@@ -8,7 +8,7 @@ wire format and the merge rules.
 - `events/` – one file per event type (`transaction`, `payment`, `reminder`, `signature`, `stockEvent`, `attentionAck`).
 - `things/` – one file per thing kind (`product`, `customer`, `supplier`, `debt`, `shop`).
 - `batches/` – scenarios: a merge of two devices, a tombstone against an older update, cache fields that get stripped, a debt collection (payment and income pair).
-- `auth/` – one file per sign-in endpoint (`method`, `path`, `bearer` (`null`, `owner` or `salesperson`), `request`, `status`, `response`; `null` means no body), and `auth/errors/` one per error the client must handle (wrong PIN, locked, rate limited, revoked device, reused refresh token, unregistered shop, missing token, salesperson on an owner endpoint). `AuthContractTest` calls each endpoint with the request (ids, phones, PINs and tokens swapped for live ones) and checks the answer has exactly the fixture's status, field names and JSON types; values may differ. The tables are in `docs/auth.md`.
+- `auth/` – one file per sign-in endpoint (`method`, `path`, `bearer` (`null`, `owner` or `salesperson`), `request`, `status`, `response`; `null` means no body), and `auth/errors/` one per error the client must handle (wrong PIN, locked, rate limited, revoked device, reused refresh token, unregistered shop, `unauthorized` for a missing or invalid token, `forbidden` for a salesperson on an owner endpoint or a shop not in the token). Every error body is `{"error": "<code>"}`. `AuthContractTest` calls each endpoint with the request (ids, phones, PINs and tokens swapped for live ones) and checks the answer has exactly the fixture's status, field names and JSON types; values may differ, except an error's code, which must match. The tables are in `docs/auth.md`.
 
 Payload fields follow what the app stores. The server stores payloads as JSON and only checks
 times, money and `items_json`. Ids are fixed, so tests replace them (and `shopId`) with fresh
@@ -31,7 +31,7 @@ ones before pushing.
 ```json
 { "deviceId": "uuid", "batchId": "uuid", "shopId": "uuid", "events": [], "things": [] }
 ```
-At most 200 records and 256 KB (after gzip) per batch, otherwise 413. A `shopId` not in the token is 403. A shop that was never registered (`POST /v1/auth/register-shop` or `POST /v1/shops`) is 404 `{"error": "shop_not_registered"}` for the whole batch: a push never creates a shop.
+At most 200 records and 256 KB (after gzip) per batch, otherwise 413. A missing or invalid token is 401 `{"error": "unauthorized"}`; a `shopId` not in the token is 403 `{"error": "forbidden"}`. A shop that was never registered (`POST /v1/auth/register-shop` or `POST /v1/shops`) is 404 `{"error": "shop_not_registered"}` for the whole batch: a push never creates a shop.
 
 Event: `{ id, shopId, deviceId, actorId, type, v, createdAt, reversalOf, payload: {...} }`. Immutable. A repeat with identical content is accepted. Different content under an existing id is rejected (`conflict`).
 
