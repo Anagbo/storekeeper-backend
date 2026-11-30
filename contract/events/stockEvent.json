@@ -1,0 +1,18 @@
+{
+  "id": "0193a8c0-0000-7000-8000-000000000105",
+  "shopId": "0193a8c0-0000-7000-8000-0000000000a1",
+  "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
+  "actorId": "0193a8c0-0000-7000-8000-0000000000c1",
+  "type": "stockEvent",
+  "v": 1,
+  "createdAt": 1796023800000,
+  "reversalOf": null,
+  "payload": {
+    "kind": "in",
+    "productId": "0193a8c0-0000-7000-8000-000000000201",
+    "signedQuantityMilli": 5000,
+    "unitCostPesewas": 900,
+    "supplierId": "0193a8c0-0000-7000-8000-000000000501",
+    "note": ""
+  }
+}

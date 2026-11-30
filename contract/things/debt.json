@@ -1,0 +1,18 @@
+{
+  "id": "0193a8c0-0000-7000-8000-000000000401",
+  "shopId": "0193a8c0-0000-7000-8000-0000000000a1",
+  "kind": "debt",
+  "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
+  "at": 1796025600120,
+  "changes": {
+    "customerId": "0193a8c0-0000-7000-8000-000000000301",
+    "customerName": "Ama Mensah",
+    "phone": "0241234567",
+    "dueDate": "2026-12-31",
+    "isInstallmentPlan": true,
+    "installmentAmount": 1000,
+    "frequency": "weekly",
+    "createdAt": 1796025600120,
+    "deletedAt": null
+  }
+}

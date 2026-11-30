@@ -1,0 +1,53 @@
+{
+  "description": "Cache fields are recomputed on each device and never accepted from one. The server strips them and accepts the record.",
+  "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
+  "batchId": "0193a8c0-0000-7000-8000-0000000000b3",
+  "shopId": "0193a8c0-0000-7000-8000-0000000000a1",
+  "events": [],
+  "things": [
+    {
+      "id": "0193a8c0-0000-7000-8000-000000000303",
+      "shopId": "0193a8c0-0000-7000-8000-0000000000a1",
+      "kind": "customer",
+      "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
+      "at": 1796022000000,
+      "changes": { "name": "Efua", "totalDebtPesewas": 5000 }
+    },
+    {
+      "id": "0193a8c0-0000-7000-8000-000000000403",
+      "shopId": "0193a8c0-0000-7000-8000-0000000000a1",
+      "kind": "debt",
+      "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
+      "at": 1796022000000,
+      "changes": {
+        "customerId": "0193a8c0-0000-7000-8000-000000000303",
+        "dueDate": "2026-12-31",
+        "installmentAmount": 1000,
+        "amountPesewas": 5000,
+        "total_owed": 5000,
+        "status": "unpaid",
+        "installmentsRemaining": 5,
+        "totalInstallments": 5,
+        "installmentPaymentCarryPesewas": 0,
+        "nextDueDate": "2026-12-07"
+      }
+    },
+    {
+      "id": "0193a8c0-0000-7000-8000-000000000203",
+      "shopId": "0193a8c0-0000-7000-8000-0000000000a1",
+      "kind": "product",
+      "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
+      "at": 1796022000000,
+      "changes": { "name": "Bread", "onHandMilli": 12000 }
+    }
+  ],
+  "expectedData": {
+    "0193a8c0-0000-7000-8000-000000000303": { "name": "Efua" },
+    "0193a8c0-0000-7000-8000-000000000403": {
+      "customerId": "0193a8c0-0000-7000-8000-000000000303",
+      "dueDate": "2026-12-31",
+      "installmentAmount": 1000
+    },
+    "0193a8c0-0000-7000-8000-000000000203": { "name": "Bread" }
+  }
+}

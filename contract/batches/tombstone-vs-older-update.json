@@ -1,0 +1,37 @@
+{
+  "description": "A delete beats an update that is older than it, even an explicit deletedAt: null. A newer update that does not touch deletedAt does not bring the record back.",
+  "id": "0193a8c0-0000-7000-8000-000000000302",
+  "shopId": "0193a8c0-0000-7000-8000-0000000000a1",
+  "kind": "customer",
+  "changes": [
+    {
+      "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
+      "at": 1796022000000,
+      "changes": { "name": "Kwame", "phone": "0240000000", "createdAt": 1796022000000, "deletedAt": null }
+    },
+    {
+      "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
+      "at": 1796032800000,
+      "changes": { "deletedAt": 1796032800000 }
+    },
+    {
+      "deviceId": "0193a8c0-0000-7000-8000-0000000000d2",
+      "at": 1796029200000,
+      "changes": { "phone": "0249999999", "deletedAt": null }
+    },
+    {
+      "deviceId": "0193a8c0-0000-7000-8000-0000000000d2",
+      "at": 1796036400000,
+      "changes": { "name": "Kwame A." }
+    }
+  ],
+  "expected": {
+    "data": {
+      "name": "Kwame A.",
+      "phone": "0249999999",
+      "createdAt": 1796022000000
+    },
+    "updatedAt": 1796036400000,
+    "deletedAt": 1796032800000
+  }
+}

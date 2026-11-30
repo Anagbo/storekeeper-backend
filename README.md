@@ -31,6 +31,11 @@ Maven is not needed; use the wrapper.
 | `QUARKUS_DATASOURCE_JDBC_URL` | prod: `jdbc:postgresql://localhost:5432/storekeeper` | dev/test: unset, so Dev Services runs |
 | `QUARKUS_DATASOURCE_USERNAME` | prod: `storekeeper` | |
 | `QUARKUS_DATASOURCE_PASSWORD` | none | never commit it |
+| `JWT_PRIVATE_KEY_LOCATION` | none (prod: required) | PEM private key that signs access tokens; dev/test use an in-memory key pair |
+| `JWT_PUBLIC_KEY_LOCATION` | none (prod: required) | PEM public key that verifies them; prod refuses to start without both |
+| `JWT_ISSUER` | `storekeeper` | `iss` of access tokens |
+| `HTTP_PROXY_FORWARDING` | `false` | `true` behind the host's proxy, so sign-in rate limits see the client IP |
+| `AUTH_RATE_LIMIT_PER_IP` / `_PER_PHONE` / `_WINDOW` | `60` / `10` / `PT15M` | sign-in attempts per window |
 | `JAVA_OPTS_APPEND` | `-Xmx256m ...` (Docker image) | heap sized for a 512 MB container |
 
 Profiles: `dev` and `test` use Dev Services; `prod` (the packaged app) has no Dev Services and takes the database from the environment.

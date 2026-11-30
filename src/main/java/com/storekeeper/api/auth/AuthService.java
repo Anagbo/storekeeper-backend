@@ -1,0 +1,749 @@
+package com.storekeeper.api.auth;
+
+import com.storekeeper.api.access.Role;
+import com.storekeeper.api.auth.AuthApi.Session;
+import io.agroal.api.AgroalDataSource;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
+import jakarta.transaction.Transactional;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
+import java.util.regex.Pattern;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
+import org.jboss.logging.Logger;
+
+/**
+ * Registration, sign-in, PIN changes and refresh tokens (design sections 11 and 13).
+ *
+ * <p>Never log a PIN, a recovery code, a refresh token or a full phone number
+ * ({@link Phones#mask}).
+ */
+@ApplicationScoped
+public class AuthService {
+
+    private static final Logger LOG = Logger.getLogger(AuthService.class);
+    private static final Pattern PIN = Pattern.compile("[0-9]{6}");
+    private static final Pattern COUNTRY = Pattern.compile("[A-Z]{2}");
+    private static final int MAX_TEXT = 100;
+    static final int MAX_FAILED = 5;
+    static final Duration LOCK = Duration.ofMinutes(15);
+
+    /** How long a refresh token family lives: idle (sliding) and absolute. */
+    public record Lifetime(Duration idle, Duration absolute) {
+        public static Lifetime of(Role role) {
+            return role == Role.OWNER
+                    ? new Lifetime(Duration.ofDays(30), Duration.ofDays(180))
+                    : new Lifetime(Duration.ofDays(14), Duration.ofDays(90));
+        }
+    }
+
+    /** What the user may do now, read from memberships. */
+    record Access(Role role, List<UUID> shopIds) {
+    }
+
+    record User(UUID id, String phone, String pinHash, boolean mustChangePin, Instant lockedUntil,
+            Instant disabledAt) {
+    }
+
+    @Inject
+    AgroalDataSource dataSource;
+
+    @Inject
+    AuthClock clock;
+
+    @Inject
+    AccessTokens accessTokens;
+
+    /** How long after a rotation the same device may present the old token again (weak networks). */
+    @ConfigProperty(name = "auth.refresh.grace", defaultValue = "PT120S")
+    Duration refreshGrace;
+
+    // ---------------------------------------------------------------- registration
+
+    @Transactional(dontRollbackOn = AuthFailure.class)
+    public Session registerShop(AuthApi.RegisterShop r) {
+        String phone = phone(r.phone());
+        String pin = pin(r.pin(), "pin");
+        String name = text(r.name(), "name");
+        UUID shopId = uuid(r.shopId(), "shopId");
+        String shopName = text(r.shopName(), "shopName");
+        String country = country(r.country());
+        UUID deviceId = uuid(r.deviceId(), "deviceId");
+        String deviceName = text(r.deviceName(), "deviceName");
+        Instant now = clock.now();
+        try (Connection c = dataSource.getConnection()) {
+            UUID userId = UUID.randomUUID();
+            if (Sql.update(c, """
+                    INSERT INTO app_user (id, phone, pin_hash, name, created_at) VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT (phone) DO NOTHING""", userId, phone, SecretHash.hash(pin), name, now) == 0
+                    || Sql.update(c, """
+                            INSERT INTO shop (id, name, country, created_at) VALUES (?, ?, ?, ?)
+                            ON CONFLICT (id) DO NOTHING""", shopId, shopName, country, now) == 0) {
+                LOG.infof("registration refused for phone %s", Phones.mask(phone));
+                // Nothing kept: the user row (if any) is rolled back with the transaction.
+                throw new RegistrationRefused();
+            }
+            Sql.update(c, "INSERT INTO membership (user_id, shop_id, role, created_at) VALUES (?, ?, 'owner', ?)",
+                    userId, shopId, now);
+            String code = newRecoveryCode(c, userId, now);
+            Access access = new Access(Role.OWNER, List.of(shopId));
+            attachDevice(c, userId, deviceId, deviceName, now);
+            LOG.infof("registered shop %s for user %s (phone %s)", shopId, userId, Phones.mask(phone));
+            return issue(c, userId, access, deviceId, null, null, now, code);
+        } catch (SQLException e) {
+            throw new IllegalStateException("register failed", e);
+        }
+    }
+
+    /**
+     * Same answer for a phone or a shop id that already exists. Not an {@link AuthFailure},
+     * so the transaction rolls back and a half-made registration is not kept.
+     */
+    static final class RegistrationRefused extends jakarta.ws.rs.WebApplicationException {
+        RegistrationRefused() {
+            super("registration_failed", jakarta.ws.rs.core.Response.status(409)
+                    .type(jakarta.ws.rs.core.MediaType.APPLICATION_JSON)
+                    .entity(java.util.Map.of("error", "registration_failed")).build());
+        }
+    }
+
+    // ---------------------------------------------------------------- sign-in
+
+    @Transactional(dontRollbackOn = AuthFailure.class)
+    public Session login(AuthApi.Login r) {
+        String phone = phone(r.phone());
+        String pin = pin(r.pin(), "pin");
+        UUID deviceId = uuid(r.deviceId(), "deviceId");
+        String deviceName = text(r.deviceName(), "deviceName");
+        Instant now = clock.now();
+        try (Connection c = dataSource.getConnection()) {
+            User user = checkPin(c, phone, pin, now);
+            if (user.mustChangePin()) {
+                throw new AuthFailure(403, "pin_change_required");
+            }
+            Access access = access(c, user.id());
+            attachDevice(c, user.id(), deviceId, deviceName, now);
+            return issue(c, user.id(), access, deviceId, null, null, now, null);
+        } catch (SQLException e) {
+            throw new IllegalStateException("login failed", e);
+        }
+    }
+
+    /** Changes the PIN (also a temp PIN set by the owner) and signs in. Other sessions end. */
+    @Transactional(dontRollbackOn = AuthFailure.class)
+    public Session changePin(AuthApi.ChangePin r) {
+        String phone = phone(r.phone());
+        String pin = pin(r.pin(), "pin");
+        String newPin = pin(r.newPin(), "newPin");
+        UUID deviceId = uuid(r.deviceId(), "deviceId");
+        String deviceName = text(r.deviceName(), "deviceName");
+        if (newPin.equals(pin)) {
+            throw AuthFailure.invalid("newPin");
+        }
+        Instant now = clock.now();
+        try (Connection c = dataSource.getConnection()) {
+            User user = checkPin(c, phone, pin, now);
+            Access access = access(c, user.id());
+            setPin(c, user.id(), newPin, false);
+            revokeUserTokens(c, user.id(), now);
+            attachDevice(c, user.id(), deviceId, deviceName, now);
+            LOG.infof("user %s changed their PIN", user.id());
+            return issue(c, user.id(), access, deviceId, null, null, now, null);
+        } catch (SQLException e) {
+            throw new IllegalStateException("change pin failed", e);
+        }
+    }
+
+    /** Resets an owner's PIN with the one-time recovery code and issues a new code. */
+    @Transactional(dontRollbackOn = AuthFailure.class)
+    public Session recoverOwnerPin(AuthApi.RecoverOwnerPin r) {
+        String phone = phone(r.phone());
+        String code = RecoveryCodes.normalise(r.recoveryCode());
+        String newPin = pin(r.newPin(), "newPin");
+        UUID deviceId = uuid(r.deviceId(), "deviceId");
+        String deviceName = text(r.deviceName(), "deviceName");
+        Instant now = clock.now();
+        try (Connection c = dataSource.getConnection()) {
+            User user = lockUser(c, phone);
+            if (user == null) {
+                SecretHash.burn(code);
+                throw AuthFailure.invalidCredentials();
+            }
+            String stored = Sql.one(c, "SELECT code_hash FROM recovery_code WHERE user_id = ? AND used_at IS NULL",
+                    rs -> rs.getString(1), user.id());
+            boolean ok = stored != null && !code.isEmpty() ? SecretHash.matches(code, stored) : SecretHash.burn(code);
+            // A PIN lockout does not block recovery: an owner who forgot the PIN usually
+            // locks it first. The code has about 59 bits and the rate limits still apply.
+            if (user.disabledAt() != null || !ok) {
+                failed(c, user, now);
+                throw AuthFailure.invalidCredentials();
+            }
+            Access access = access(c, user.id());
+            if (access.role() != Role.OWNER) {
+                throw AuthFailure.invalidCredentials();
+            }
+            Sql.update(c, "UPDATE recovery_code SET used_at = ? WHERE user_id = ? AND used_at IS NULL", now, user.id());
+            setPin(c, user.id(), newPin, false);
+            revokeUserTokens(c, user.id(), now);
+            String next = newRecoveryCode(c, user.id(), now);
+            attachDevice(c, user.id(), deviceId, deviceName, now);
+            LOG.infof("owner %s reset their PIN with a recovery code", user.id());
+            return issue(c, user.id(), access, deviceId, null, null, now, next);
+        } catch (SQLException e) {
+            throw new IllegalStateException("recover failed", e);
+        }
+    }
+
+    /** The phone of a signed-in user, for the per-phone rate limit; 401 if the user is gone. */
+    @Transactional
+    public String phoneOf(UUID userId) {
+        try (Connection c = dataSource.getConnection()) {
+            String phone = Sql.one(c, "SELECT phone FROM app_user WHERE id = ?", rs -> rs.getString(1), userId);
+            if (phone == null) {
+                throw AuthFailure.invalidCredentials();
+            }
+            return phone;
+        } catch (SQLException e) {
+            throw new IllegalStateException("phone lookup failed", e);
+        }
+    }
+
+    /**
+     * A signed-in owner replaces their recovery code, proving it with the current PIN
+     * (same lockout as sign-in). The old code stops working; the new one is returned once.
+     */
+    @Transactional(dontRollbackOn = AuthFailure.class)
+    public AuthApi.RecoveryCode newRecoveryCode(UUID ownerId, AuthApi.NewRecoveryCode r) {
+        String pin = pin(r.pin(), "pin");
+        Instant now = clock.now();
+        try (Connection c = dataSource.getConnection()) {
+            String phone = Sql.one(c, "SELECT phone FROM app_user WHERE id = ?", rs -> rs.getString(1), ownerId);
+            if (phone == null) {
+                throw AuthFailure.invalidCredentials();
+            }
+            User user = checkPin(c, phone, pin, now);
+            if (user.mustChangePin()) {
+                throw new AuthFailure(403, "pin_change_required");
+            }
+            if (!hasRole(c, user.id(), Role.OWNER)) {
+                throw new AuthFailure(403, "owner_only");
+            }
+            int replaced = Sql.update(c, "UPDATE recovery_code SET used_at = ? WHERE user_id = ? AND used_at IS NULL",
+                    now, user.id());
+            String code = newRecoveryCode(c, user.id(), now);
+            LOG.infof("owner %s made a new recovery code (%s)", user.id(),
+                    replaced == 0 ? "had none" : "old code invalidated");
+            return new AuthApi.RecoveryCode(code);
+        } catch (SQLException e) {
+            throw new IllegalStateException("new recovery code failed", e);
+        }
+    }
+
+    // ---------------------------------------------------------------- refresh tokens
+
+    record StoredToken(UUID id, UUID userId, UUID deviceId, UUID familyId, Instant expiresAt,
+            Instant absoluteExpiresAt, Instant rotatedAt, Instant revokedAt, UUID replacedBy,
+            Instant deviceRevokedAt, boolean deviceLinked, Instant userDisabledAt) {
+
+        /** Not revoked (itself, its device or its user) and not expired. Says nothing about rotation. */
+        boolean live(Instant now) {
+            return revokedAt == null && deviceRevokedAt == null && userDisabledAt == null && deviceLinked
+                    && now.isBefore(expiresAt) && now.isBefore(absoluteExpiresAt);
+        }
+    }
+
+    /**
+     * Rotates a refresh token. Reusing one that was already rotated revokes its whole
+     * family, except in the grace window (see {@link #graceApplies}). Memberships are
+     * read again, so role and shops are current.
+     */
+    @Transactional(dontRollbackOn = AuthFailure.class)
+    public Session refresh(String refreshToken, String rawDeviceId) {
+        if (refreshToken == null || refreshToken.isBlank()) {
+            throw AuthFailure.invalidRefresh();
+        }
+        Instant now = clock.now();
+        try (Connection c = dataSource.getConnection()) {
+            StoredToken t = findToken(c, refreshToken);
+            if (t == null) {
+                throw AuthFailure.invalidRefresh();
+            }
+            if (t.rotatedAt() != null) {
+                if (graceApplies(c, t, rawDeviceId, now)) {
+                    Access access = accessOrNull(c, t.userId());
+                    if (access == null) {
+                        throw AuthFailure.invalidRefresh();
+                    }
+                    // The earlier replacement never reached the phone: revoke it, issue another.
+                    Sql.update(c, "UPDATE refresh_token SET revoked_at = ? WHERE id = ?", now, t.replacedBy());
+                    UUID next = UUID.randomUUID();
+                    Sql.update(c, "UPDATE refresh_token SET replaced_by = ? WHERE id = ?", next, t.id());
+                    Sql.update(c, "UPDATE device SET last_seen_at = ? WHERE id = ?", now, t.deviceId());
+                    LOG.warnf("refresh grace used for user %s on device %s: family %s kept, %ss after rotation",
+                            t.userId(), t.deviceId(), t.familyId(),
+                            Duration.between(t.rotatedAt(), now).toSeconds());
+                    return issue(c, next, t.userId(), access, t.deviceId(), t.familyId(), t.absoluteExpiresAt(),
+                            now, null);
+                }
+                int n = Sql.update(c, "UPDATE refresh_token SET revoked_at = ? WHERE family_id = ? AND revoked_at IS NULL",
+                        now, t.familyId());
+                LOG.warnf("refresh token reused for user %s on device %s: family %s revoked (%d live)",
+                        t.userId(), t.deviceId(), t.familyId(), n);
+                throw AuthFailure.invalidRefresh();
+            }
+            if (!t.live(now)) {
+                throw AuthFailure.invalidRefresh();
+            }
+            Access access = accessOrNull(c, t.userId());
+            if (access == null) {
+                throw AuthFailure.invalidRefresh();
+            }
+            UUID next = UUID.randomUUID();
+            Sql.update(c, "UPDATE refresh_token SET rotated_at = ?, replaced_by = ? WHERE id = ?", now, next, t.id());
+            Sql.update(c, "UPDATE device SET last_seen_at = ? WHERE id = ?", now, t.deviceId());
+            return issue(c, next, t.userId(), access, t.deviceId(), t.familyId(), t.absoluteExpiresAt(), now, null);
+        } catch (SQLException e) {
+            throw new IllegalStateException("refresh failed", e);
+        }
+    }
+
+    /**
+     * A rotated token presented again gets a fresh replacement, instead of revoking the
+     * family, when: it comes from the same device id, within {@link #refreshGrace} of its
+     * rotation, the token is otherwise live, and its replacement was never used (nor revoked).
+     * The window counts from the first rotation, so repeating it does not stretch it.
+     */
+    private boolean graceApplies(Connection c, StoredToken t, String rawDeviceId, Instant now) throws SQLException {
+        if (rawDeviceId == null || !rawDeviceId.equalsIgnoreCase(t.deviceId().toString())
+                || t.replacedBy() == null || !t.live(now)
+                || !now.isBefore(t.rotatedAt().plus(refreshGrace))) {
+            return false;
+        }
+        Boolean unused = Sql.one(c, """
+                SELECT rotated_at IS NULL AND revoked_at IS NULL FROM refresh_token
+                WHERE id = ? AND family_id = ? FOR UPDATE""",
+                rs -> rs.getBoolean(1), t.replacedBy(), t.familyId());
+        return Boolean.TRUE.equals(unused);
+    }
+
+    /** Ends the sign-in this token belongs to. Unknown tokens are ignored. */
+    @Transactional
+    public void logout(String refreshToken) {
+        if (refreshToken == null || refreshToken.isBlank()) {
+            return;
+        }
+        try (Connection c = dataSource.getConnection()) {
+            StoredToken t = findToken(c, refreshToken);
+            if (t != null) {
+                Sql.update(c, "UPDATE refresh_token SET revoked_at = ? WHERE family_id = ? AND revoked_at IS NULL",
+                        clock.now(), t.familyId());
+            }
+        } catch (SQLException e) {
+            throw new IllegalStateException("logout failed", e);
+        }
+    }
+
+    private static StoredToken findToken(Connection c, String raw) throws SQLException {
+        return Sql.one(c, """
+                SELECT rt.id, rt.user_id, rt.device_id, rt.family_id, rt.expires_at, rt.absolute_expires_at,
+                       rt.rotated_at, rt.revoked_at, rt.replaced_by, d.revoked_at AS device_revoked_at,
+                       EXISTS (SELECT 1 FROM device_user du
+                               WHERE du.device_id = rt.device_id AND du.user_id = rt.user_id) AS device_linked,
+                       u.disabled_at
+                FROM refresh_token rt
+                JOIN device d ON d.id = rt.device_id
+                JOIN app_user u ON u.id = rt.user_id
+                WHERE rt.token_hash = ?
+                FOR UPDATE OF rt""",
+                rs -> new StoredToken(Sql.uuid(rs, "id"), Sql.uuid(rs, "user_id"), Sql.uuid(rs, "device_id"),
+                        Sql.uuid(rs, "family_id"), Sql.instant(rs, "expires_at"),
+                        Sql.instant(rs, "absolute_expires_at"), Sql.instant(rs, "rotated_at"),
+                        Sql.instant(rs, "revoked_at"), Sql.uuid(rs, "replaced_by"),
+                        Sql.instant(rs, "device_revoked_at"),
+                        rs.getBoolean("device_linked"), Sql.instant(rs, "disabled_at")),
+                SecretHash.tokenHash(raw));
+    }
+
+    /**
+     * Signs an access token and stores a new refresh token. A new family (sign-in) gets
+     * the absolute cap of the current role; a rotation keeps the family's cap.
+     */
+    private Session issue(Connection c, UUID userId, Access access, UUID deviceId, UUID familyId,
+            Instant absoluteExpiresAt, Instant now, String recoveryCode) throws SQLException {
+        return issue(c, UUID.randomUUID(), userId, access, deviceId, familyId, absoluteExpiresAt, now, recoveryCode);
+    }
+
+    private Session issue(Connection c, UUID tokenId, UUID userId, Access access, UUID deviceId, UUID familyId,
+            Instant absoluteExpiresAt, Instant now, String recoveryCode) throws SQLException {
+        Lifetime life = Lifetime.of(access.role());
+        UUID family = familyId == null ? UUID.randomUUID() : familyId;
+        Instant absolute = absoluteExpiresAt == null ? now.plus(life.absolute()) : absoluteExpiresAt;
+        Instant idle = now.plus(life.idle());
+        Instant expires = idle.isBefore(absolute) ? idle : absolute;
+        String raw = SecretHash.newToken();
+        Sql.update(c, """
+                INSERT INTO refresh_token (id, user_id, device_id, family_id, token_hash, created_at, expires_at,
+                                           absolute_expires_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                tokenId, userId, deviceId, family, SecretHash.tokenHash(raw), now, expires, absolute);
+        AccessTokens.Signed jwt = accessTokens.sign(userId, access.role(), access.shopIds(), deviceId);
+        Boolean needsCode = access.role() != Role.OWNER ? null
+                : recoveryCode == null && Sql.one(c, "SELECT 1 FROM recovery_code WHERE user_id = ? AND used_at IS NULL",
+                        rs -> 1, userId) == null;
+        return new Session(jwt.token(), jwt.expiresAt().toEpochMilli(), raw, expires.toEpochMilli(),
+                userId.toString(), access.role().claim(), access.shopIds().stream().map(UUID::toString).toList(),
+                deviceId.toString(), recoveryCode, needsCode);
+    }
+
+    // ---------------------------------------------------------------- shops, staff, devices
+
+    /** Adds a shop made on the owner's device. It appears in {@code shopIds} at the next refresh. */
+    @Transactional
+    public void addShop(UUID ownerId, AuthApi.NewShop r) {
+        UUID shopId = uuid(r.shopId(), "shopId");
+        String shopName = text(r.shopName(), "shopName");
+        String country = country(r.country());
+        Instant now = clock.now();
+        try (Connection c = dataSource.getConnection()) {
+            if (!hasRole(c, ownerId, Role.OWNER)) {
+                throw new AuthFailure(403, "owner_only");
+            }
+            if (Sql.update(c, "INSERT INTO shop (id, name, country, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
+                    shopId, shopName, country, now) == 0) {
+                throw new AuthFailure(409, "shop_exists");
+            }
+            Sql.update(c, "INSERT INTO membership (user_id, shop_id, role, created_at) VALUES (?, ?, 'owner', ?)",
+                    ownerId, shopId, now);
+            LOG.infof("owner %s added shop %s", ownerId, shopId);
+        } catch (SQLException e) {
+            throw new IllegalStateException("add shop failed", e);
+        }
+    }
+
+    /** Creates a salesperson for one shop with a temp PIN that must be changed at first sign-in. */
+    @Transactional
+    public UUID addStaff(UUID ownerId, UUID shopId, AuthApi.NewStaff r) {
+        String name = text(r.name(), "name");
+        String phone = phone(r.phone());
+        String tempPin = pin(r.tempPin(), "tempPin");
+        Instant now = clock.now();
+        try (Connection c = dataSource.getConnection()) {
+            requireOwnerOf(c, ownerId, shopId);
+            UUID userId = UUID.randomUUID();
+            if (Sql.update(c, """
+                    INSERT INTO app_user (id, phone, pin_hash, name, created_at, must_change_pin)
+                    VALUES (?, ?, ?, ?, ?, true) ON CONFLICT (phone) DO NOTHING""",
+                    userId, phone, SecretHash.hash(tempPin), name, now) == 0) {
+                throw new AuthFailure(409, "phone_in_use");
+            }
+            Sql.update(c, "INSERT INTO membership (user_id, shop_id, role, created_at) VALUES (?, ?, 'salesperson', ?)",
+                    userId, shopId, now);
+            LOG.infof("owner %s added salesperson %s (phone %s) to shop %s", ownerId, userId, Phones.mask(phone), shopId);
+            return userId;
+        } catch (SQLException e) {
+            throw new IllegalStateException("add staff failed", e);
+        }
+    }
+
+    /** Sets a new temp PIN for a salesperson of the shop and ends their sessions. */
+    @Transactional
+    public void resetStaffPin(UUID ownerId, UUID shopId, UUID userId, AuthApi.ResetPin r) {
+        String tempPin = pin(r.tempPin(), "tempPin");
+        Instant now = clock.now();
+        try (Connection c = dataSource.getConnection()) {
+            requireOwnerOf(c, ownerId, shopId);
+            String role = Sql.one(c, "SELECT role FROM membership WHERE user_id = ? AND shop_id = ?",
+                    rs -> rs.getString(1), userId, shopId);
+            if (!Role.SALESPERSON.claim().equals(role)) {
+                throw new AuthFailure(404, "not_found");
+            }
+            setPin(c, userId, tempPin, true);
+            revokeUserTokens(c, userId, now);
+            LOG.infof("owner %s reset the PIN of salesperson %s", ownerId, userId);
+        } catch (SQLException e) {
+            throw new IllegalStateException("reset pin failed", e);
+        }
+    }
+
+    /**
+     * Devices on which a user of one of the owner's shops (the owner included) signed in.
+     * Each lists only those users, never users of other shops who share the device.
+     */
+    @Transactional
+    public List<AuthApi.Device> devices(UUID ownerId) {
+        try (Connection c = dataSource.getConnection()) {
+            if (!hasRole(c, ownerId, Role.OWNER)) {
+                throw new AuthFailure(403, "owner_only");
+            }
+            record Row(AuthApi.Device device, AuthApi.DeviceUser user) {
+            }
+            List<Row> rows = Sql.list(c, """
+                    SELECT d.id, d.name, d.registered_at, d.last_seen_at, d.revoked_at,
+                           du.user_id, u.name AS user_name, du.last_login_at,
+                           CASE WHEN EXISTS (SELECT 1 FROM membership m WHERE m.user_id = du.user_id AND m.role = 'owner')
+                                THEN 'owner' ELSE 'salesperson' END AS role
+                    FROM device d
+                    JOIN device_user du ON du.device_id = d.id
+                    JOIN app_user u ON u.id = du.user_id
+                    WHERE du.user_id IN (""" + OWNERS_SHOP_USERS + """
+                    )
+                    ORDER BY d.registered_at, d.id, du.last_login_at DESC""",
+                    rs -> new Row(new AuthApi.Device(rs.getString("id"), rs.getString("name"),
+                            Sql.instant(rs, "registered_at").toEpochMilli(), ms(Sql.instant(rs, "last_seen_at")),
+                            ms(Sql.instant(rs, "revoked_at")), new ArrayList<>()),
+                            new AuthApi.DeviceUser(rs.getString("user_id"), rs.getString("user_name"),
+                                    rs.getString("role"), Sql.instant(rs, "last_login_at").toEpochMilli())),
+                    ownerId);
+            List<AuthApi.Device> out = new ArrayList<>();
+            for (Row r : rows) {
+                if (out.isEmpty() || !out.get(out.size() - 1).id().equals(r.device().id())) {
+                    out.add(r.device());
+                }
+                out.get(out.size() - 1).users().add(r.user());
+            }
+            return out;
+        } catch (SQLException e) {
+            throw new IllegalStateException("list devices failed", e);
+        }
+    }
+
+    /**
+     * Ends the sessions of the owner's shops' users on a device: their refresh tokens on it stop at
+     * once, their access tokens within {@link AccessTokens#TTL}. Users of other shops keep theirs.
+     * The device itself is blocked only when every user linked to it belongs to the owner's shops.
+     * The owner must see the device ({@link #devices}).
+     */
+    @Transactional
+    public AuthApi.DeviceRevoke revokeDevice(UUID ownerId, UUID deviceId) {
+        Instant now = clock.now();
+        try (Connection c = dataSource.getConnection()) {
+            if (!hasRole(c, ownerId, Role.OWNER)) {
+                throw new AuthFailure(403, "owner_only");
+            }
+            // Same lock as sign-in (attachDevice), so no user is linked while we decide.
+            Sql.one(c, "SELECT 1 FROM device WHERE id = ? FOR UPDATE", rs -> 1, deviceId);
+            record Linked(UUID userId, boolean ours) {
+            }
+            List<Linked> linked = Sql.list(c, "SELECT du.user_id, du.user_id IN (" + OWNERS_SHOP_USERS
+                    + ") AS ours FROM device_user du WHERE du.device_id = ? ORDER BY du.user_id",
+                    rs -> new Linked(rs.getObject("user_id", UUID.class), rs.getBoolean("ours")),
+                    ownerId, deviceId);
+            List<UUID> ours = linked.stream().filter(Linked::ours).map(Linked::userId).toList();
+            if (ours.isEmpty()) {
+                throw new AuthFailure(404, "not_found");
+            }
+            boolean block = ours.size() == linked.size();
+            if (block) {
+                Sql.update(c, "UPDATE device SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", now, deviceId);
+            }
+            int n = 0;
+            for (UUID userId : ours) {
+                n += Sql.update(c, """
+                        UPDATE refresh_token SET revoked_at = ?
+                        WHERE device_id = ? AND user_id = ? AND revoked_at IS NULL""", now, deviceId, userId);
+            }
+            LOG.infof("owner %s revoked device %s for %d users (%d live tokens, device blocked: %s)",
+                    ownerId, deviceId, ours.size(), n, block);
+            return new AuthApi.DeviceRevoke(ours.stream().map(UUID::toString).toList(), block);
+        } catch (SQLException e) {
+            throw new IllegalStateException("revoke device failed", e);
+        }
+    }
+
+    /** Users with a membership in a shop the given owner owns (the owner included). One parameter. */
+    private static final String OWNERS_SHOP_USERS = """
+            SELECT m.user_id FROM membership m
+            WHERE m.shop_id IN (SELECT o.shop_id FROM membership o WHERE o.user_id = ? AND o.role = 'owner')""";
+
+    // ---------------------------------------------------------------- building blocks
+
+    /** The user behind {@code phone} if {@code pin} is right; otherwise the generic 401. */
+    private User checkPin(Connection c, String phone, String pin, Instant now) throws SQLException {
+        User user = lockUser(c, phone);
+        if (user == null) {
+            SecretHash.burn(pin);
+            throw AuthFailure.invalidCredentials();
+        }
+        boolean ok = SecretHash.matches(pin, user.pinHash());
+        if (!usable(user, now) || !ok) {
+            failed(c, user, now);
+            throw AuthFailure.invalidCredentials();
+        }
+        succeeded(c, user);
+        return user;
+    }
+
+    /** Locks the user row, so attempts on one user are counted one at a time. */
+    private static User lockUser(Connection c, String phone) throws SQLException {
+        return Sql.one(c, """
+                SELECT id, phone, pin_hash, must_change_pin, locked_until, disabled_at
+                FROM app_user WHERE phone = ? FOR UPDATE""",
+                rs -> new User(Sql.uuid(rs, "id"), rs.getString("phone"), rs.getString("pin_hash"),
+                        rs.getBoolean("must_change_pin"), Sql.instant(rs, "locked_until"),
+                        Sql.instant(rs, "disabled_at")),
+                phone);
+    }
+
+    /** Not disabled and not locked. */
+    private static boolean usable(User user, Instant now) {
+        return user.disabledAt() == null && (user.lockedUntil() == null || !now.isBefore(user.lockedUntil()));
+    }
+
+    /**
+     * Counts a wrong PIN or code. The {@value #MAX_FAILED}th locks the user for
+     * {@link #LOCK} and starts the count again; attempts while locked do not count
+     * (so they cannot stretch the lock).
+     */
+    private static void failed(Connection c, User user, Instant now) throws SQLException {
+        if (user.lockedUntil() != null && now.isBefore(user.lockedUntil())) {
+            return;
+        }
+        Integer locked = Sql.one(c, """
+                UPDATE app_user SET
+                  locked_until = CASE WHEN failed_attempts + 1 >= ? THEN ? ELSE NULL END,
+                  failed_attempts = CASE WHEN failed_attempts + 1 >= ? THEN 0 ELSE failed_attempts + 1 END
+                WHERE id = ?
+                RETURNING CASE WHEN locked_until IS NULL THEN 0 ELSE 1 END""",
+                rs -> rs.getInt(1), MAX_FAILED, now.plus(LOCK), MAX_FAILED, user.id());
+        if (locked != null && locked == 1) {
+            LOG.warnf("user %s locked for %s after %d wrong attempts", user.id(), LOCK, MAX_FAILED);
+        } else {
+            LOG.infof("failed sign-in for user %s", user.id());
+        }
+    }
+
+    private static void succeeded(Connection c, User user) throws SQLException {
+        Sql.update(c, "UPDATE app_user SET failed_attempts = 0, locked_until = NULL WHERE id = ?", user.id());
+    }
+
+    private Access access(Connection c, UUID userId) throws SQLException {
+        Access a = accessOrNull(c, userId);
+        if (a == null) {
+            throw AuthFailure.invalidCredentials();
+        }
+        return a;
+    }
+
+    /**
+     * Role and shops from memberships: an owner of any shop signs in as owner of those
+     * shops; otherwise as salesperson of theirs. Null when the user has no shop.
+     */
+    private static Access accessOrNull(Connection c, UUID userId) throws SQLException {
+        List<String[]> rows = Sql.list(c, "SELECT shop_id::text, role FROM membership WHERE user_id = ? ORDER BY shop_id",
+                rs -> new String[] {rs.getString(1), rs.getString(2)}, userId);
+        List<UUID> owned = new ArrayList<>();
+        List<UUID> staffed = new ArrayList<>();
+        for (String[] r : rows) {
+            (r[1].equals(Role.OWNER.claim()) ? owned : staffed).add(UUID.fromString(r[0]));
+        }
+        if (!owned.isEmpty()) {
+            return new Access(Role.OWNER, owned);
+        }
+        return staffed.isEmpty() ? null : new Access(Role.SALESPERSON, staffed);
+    }
+
+    private static boolean hasRole(Connection c, UUID userId, Role role) throws SQLException {
+        return Sql.one(c, "SELECT 1 FROM membership WHERE user_id = ? AND role = ? LIMIT 1", rs -> 1,
+                userId, role.claim()) != null;
+    }
+
+    private static void requireOwnerOf(Connection c, UUID ownerId, UUID shopId) throws SQLException {
+        if (Sql.one(c, "SELECT 1 FROM membership WHERE user_id = ? AND shop_id = ? AND role = 'owner'", rs -> 1,
+                ownerId, shopId) == null) {
+            throw new AuthFailure(403, "owner_only");
+        }
+    }
+
+    /**
+     * Registers the device on its first sign-in, or refreshes its name, and records that
+     * this user signed in on it. Several users may share a device (a shop's till phone);
+     * a revoked device cannot sign in again, for anyone.
+     */
+    private static void attachDevice(Connection c, UUID userId, UUID deviceId, String name, Instant now)
+            throws SQLException {
+        if (Sql.update(c, """
+                INSERT INTO device (id, name, registered_at, last_seen_at) VALUES (?, ?, ?, ?)
+                ON CONFLICT (id) DO NOTHING""", deviceId, name, now, now) == 1) {
+            LOG.infof("registered device %s for user %s", deviceId, userId);
+        } else {
+            boolean revoked = Boolean.TRUE.equals(Sql.one(c,
+                    "SELECT revoked_at IS NOT NULL FROM device WHERE id = ? FOR UPDATE", rs -> rs.getBoolean(1),
+                    deviceId));
+            if (revoked) {
+                throw new AuthFailure(403, "device_revoked");
+            }
+            Sql.update(c, "UPDATE device SET name = ?, last_seen_at = ? WHERE id = ?", name, now, deviceId);
+        }
+        Sql.update(c, """
+                INSERT INTO device_user (device_id, user_id, last_login_at) VALUES (?, ?, ?)
+                ON CONFLICT (device_id, user_id) DO UPDATE SET last_login_at = EXCLUDED.last_login_at""",
+                deviceId, userId, now);
+    }
+
+    private static void setPin(Connection c, UUID userId, String pin, boolean mustChange) throws SQLException {
+        Sql.update(c, """
+                UPDATE app_user SET pin_hash = ?, must_change_pin = ?, failed_attempts = 0, locked_until = NULL
+                WHERE id = ?""", SecretHash.hash(pin), mustChange, userId);
+    }
+
+    private static void revokeUserTokens(Connection c, UUID userId, Instant now) throws SQLException {
+        Sql.update(c, "UPDATE refresh_token SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL", now, userId);
+    }
+
+    private static String newRecoveryCode(Connection c, UUID userId, Instant now) throws SQLException {
+        String code = RecoveryCodes.generate();
+        Sql.update(c, "INSERT INTO recovery_code (user_id, code_hash, created_at) VALUES (?, ?, ?)",
+                userId, SecretHash.hash(RecoveryCodes.normalise(code)), now);
+        return code;
+    }
+
+    private static Long ms(Instant t) {
+        return t == null ? null : t.toEpochMilli();
+    }
+
+    // ---------------------------------------------------------------- input checks
+
+    static String phone(String raw) {
+        String p = Phones.normalise(raw);
+        if (p == null) {
+            throw AuthFailure.invalid("phone");
+        }
+        return p;
+    }
+
+    static String pin(String raw, String field) {
+        if (raw == null || !PIN.matcher(raw).matches()) {
+            throw AuthFailure.invalid(field);
+        }
+        return raw;
+    }
+
+    static String text(String raw, String field) {
+        if (raw == null || raw.isBlank() || raw.length() > MAX_TEXT) {
+            throw AuthFailure.invalid(field);
+        }
+        return raw.strip();
+    }
+
+    static UUID uuid(String raw, String field) {
+        try {
+            return UUID.fromString(raw == null ? "" : raw);
+        } catch (IllegalArgumentException e) {
+            throw AuthFailure.invalid(field);
+        }
+    }
+
+    static String country(String raw) {
+        String s = raw == null ? "" : raw.strip().toUpperCase(Locale.ROOT);
+        if (!COUNTRY.matcher(s).matches()) {
+            throw AuthFailure.invalid("country");
+        }
+        return s;
+    }
+}

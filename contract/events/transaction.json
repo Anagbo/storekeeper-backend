@@ -1,0 +1,22 @@
+{
+  "id": "0193a8c0-0000-7000-8000-000000000101",
+  "shopId": "0193a8c0-0000-7000-8000-0000000000a1",
+  "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
+  "actorId": "0193a8c0-0000-7000-8000-0000000000c1",
+  "type": "transaction",
+  "v": 1,
+  "createdAt": 1796025600120,
+  "reversalOf": null,
+  "payload": {
+    "type": "sale",
+    "amountPesewas": 3300,
+    "total_amount": 3300,
+    "payment_method": "cash",
+    "cashReceivedPesewas": 3300,
+    "momoReceivedPesewas": 0,
+    "customer_name": "",
+    "customer_phone": "",
+    "items_json": "[{\"productId\":\"0193a8c0-0000-7000-8000-000000000201\",\"name\":\"Milo 400g\",\"quantity\":2,\"unitPricePesewas\":1200,\"total_amount\":2400,\"cost_at_sale_pesewas\":900},{\"productId\":null,\"name\":\"Other amount\",\"quantity\":1,\"unitPricePesewas\":900,\"total_amount\":900,\"cost_at_sale_pesewas\":null}]",
+    "note": ""
+  }
+}

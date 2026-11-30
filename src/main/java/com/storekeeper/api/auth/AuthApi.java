@@ -1,0 +1,119 @@
+package com.storekeeper.api.auth;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import java.util.List;
+
+/**
+ * Request and response bodies of the sign-in endpoints. Times are epoch ms.
+ * Every record that carries a PIN, code or token hides it from {@code toString}.
+ */
+public final class AuthApi {
+
+    private static final String HIDDEN = "[secrets hidden]";
+
+    private AuthApi() {
+    }
+
+    public record RegisterShop(String phone, String pin, String name, String shopId, String shopName, String country,
+            String deviceId, String deviceName) {
+        @Override
+        public String toString() {
+            return "RegisterShop" + HIDDEN;
+        }
+    }
+
+    public record Login(String phone, String pin, String deviceId, String deviceName) {
+        @Override
+        public String toString() {
+            return "Login" + HIDDEN;
+        }
+    }
+
+    public record ChangePin(String phone, String pin, String newPin, String deviceId, String deviceName) {
+        @Override
+        public String toString() {
+            return "ChangePin" + HIDDEN;
+        }
+    }
+
+    public record RecoverOwnerPin(String phone, String recoveryCode, String newPin, String deviceId,
+            String deviceName) {
+        @Override
+        public String toString() {
+            return "RecoverOwnerPin" + HIDDEN;
+        }
+    }
+
+    /** {@code deviceId} is optional; without it a reused token never gets the grace window. */
+    public record RefreshRequest(String refreshToken, String deviceId) {
+        @Override
+        public String toString() {
+            return "RefreshRequest" + HIDDEN;
+        }
+    }
+
+    public record NewShop(String shopId, String shopName, String country) {
+    }
+
+    public record NewStaff(String name, String phone, String tempPin) {
+        @Override
+        public String toString() {
+            return "NewStaff" + HIDDEN;
+        }
+    }
+
+    public record ResetPin(String tempPin) {
+        @Override
+        public String toString() {
+            return "ResetPin" + HIDDEN;
+        }
+    }
+
+    public record NewRecoveryCode(String pin) {
+        @Override
+        public String toString() {
+            return "NewRecoveryCode" + HIDDEN;
+        }
+    }
+
+    /** The new owner recovery code: show it once. */
+    public record RecoveryCode(String recoveryCode) {
+        @Override
+        public String toString() {
+            return "RecoveryCode" + HIDDEN;
+        }
+    }
+
+    /**
+     * Tokens for one device. {@code recoveryCode} only after registration and recovery: show it once.
+     * {@code needsRecoveryCode} only for an owner: true when they have no usable code (after a
+     * support reset), so the app prompts them to make one.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Session(String accessToken, long accessExpiresAt, String refreshToken, long refreshExpiresAt,
+            String userId, String role, List<String> shopIds, String deviceId, String recoveryCode,
+            Boolean needsRecoveryCode) {
+        @Override
+        public String toString() {
+            return "Session[userId=" + userId + ", role=" + role + ", deviceId=" + deviceId + "]";
+        }
+    }
+
+    /** A device and the users of the caller's shops who signed in on it (latest first). */
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    public record Device(String id, String name, long registeredAt, Long lastSeenAt, Long revokedAt,
+            List<DeviceUser> users) {
+    }
+
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    public record DeviceUser(String userId, String userName, String role, long lastLoginAt) {
+    }
+
+    /**
+     * Result of a device revoke: the caller's users whose sessions on it ended, and whether the
+     * device itself is now blocked (only when no user of another shop is linked to it).
+     */
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    public record DeviceRevoke(List<String> endedSessionsFor, boolean deviceBlocked) {
+    }
+}

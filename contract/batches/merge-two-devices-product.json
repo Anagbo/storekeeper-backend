@@ -1,0 +1,43 @@
+{
+  "description": "Two devices edit one product offline. Different fields both survive; the same field goes to the later at; equal at is broken by the larger deviceId. Any push order gives the same result.",
+  "id": "0193a8c0-0000-7000-8000-000000000202",
+  "shopId": "0193a8c0-0000-7000-8000-0000000000a1",
+  "kind": "product",
+  "changes": [
+    {
+      "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
+      "at": 1796022000000,
+      "changes": { "name": "Sugar 1kg", "defaultPricePesewas": 1500, "trackStock": true, "createdAt": 1796022000000 }
+    },
+    {
+      "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
+      "at": 1796029200000,
+      "changes": { "defaultPricePesewas": 1600 }
+    },
+    {
+      "deviceId": "0193a8c0-0000-7000-8000-0000000000d2",
+      "at": 1796025600000,
+      "changes": { "defaultPricePesewas": 1550, "name": "Sugar (1 kg)" }
+    },
+    {
+      "deviceId": "0193a8c0-0000-7000-8000-0000000000d2",
+      "at": 1796029200000,
+      "changes": { "trackStock": false }
+    },
+    {
+      "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
+      "at": 1796029200000,
+      "changes": { "trackStock": true }
+    }
+  ],
+  "expected": {
+    "data": {
+      "name": "Sugar (1 kg)",
+      "defaultPricePesewas": 1600,
+      "trackStock": false,
+      "createdAt": 1796022000000
+    },
+    "updatedAt": 1796029200000,
+    "deletedAt": null
+  }
+}

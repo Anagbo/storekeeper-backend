@@ -1,0 +1,133 @@
+package com.storekeeper.api.auth;
+
+import static io.restassured.RestAssured.given;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.quarkus.test.junit.QuarkusTest;
+import io.restassured.http.ContentType;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.logging.Handler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
+import org.jboss.logmanager.ExtLogRecord;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+/** Runs every sign-in path, right and wrong, and checks that no secret or full phone reaches the log. */
+@QuarkusTest
+class LogSafetyTest {
+
+    final AuthClient client = new AuthClient();
+    final List<String> lines = Collections.synchronizedList(new ArrayList<>());
+    final Handler capture = new Handler() {
+        @Override
+        public void publish(LogRecord r) {
+            StringBuilder sb = new StringBuilder(String.valueOf(
+                    r instanceof ExtLogRecord e ? e.getFormattedMessage() : r.getMessage()));
+            if (r.getParameters() != null) {
+                for (Object p : r.getParameters()) {
+                    sb.append(' ').append(p);
+                }
+            }
+            if (r.getThrown() != null) {
+                sb.append(' ').append(r.getThrown());
+            }
+            lines.add(sb.toString());
+        }
+
+        @Override
+        public void flush() {
+        }
+
+        @Override
+        public void close() {
+        }
+    };
+
+    MovableClock clock;
+
+    @BeforeEach
+    void listen() {
+        clock = MovableClock.install();
+        capture.setLevel(Level.ALL);
+        Logger.getLogger("").addHandler(capture);
+    }
+
+    @AfterEach
+    void stop() {
+        Logger.getLogger("").removeHandler(capture);
+    }
+
+    @Test
+    void logsHoldNoPinCodeTokenOrFullPhone() {
+        List<String> secrets = new ArrayList<>();
+        AuthClient.Owner o = client.newOwner();
+        String code = (String) o.session.get("recoveryCode");
+        secrets.addAll(List.of(o.phone, o.phone.substring(1), AuthClient.PIN, code, code.replace("-", ""),
+                o.refresh(), o.access()));
+
+        for (int i = 0; i < 5; i++) {
+            client.login(o.phone, "918273", o.deviceId); // wrong, then locked
+        }
+        secrets.add("918273");
+        client.register(o.phone, AuthClient.PIN, UUID.randomUUID(), UUID.randomUUID()); // refused
+        String next = client.recover(o.phone, code, "564738", UUID.randomUUID()).statusCode(200)
+                .extract().path("recoveryCode");
+        secrets.addAll(List.of("564738", next));
+        String r2 = client.refresh(o.refresh()).extract().path("refreshToken"); // revoked by recovery: refused
+
+        String staffPhone = AuthClient.newPhone();
+        String owner = client.login(o.phone, "564738", UUID.randomUUID()).statusCode(200).extract().path("accessToken");
+        given().auth().oauth2(owner).contentType(ContentType.JSON)
+                .body(Map.of("name", "Kofi", "phone", staffPhone, "tempPin", "650417"))
+                .post("/v1/shops/" + o.shopId + "/staff").then().statusCode(201);
+        Map<String, Object> staff = client.changePin(staffPhone, "650417", "390582", UUID.randomUUID())
+                .statusCode(200).extract().jsonPath().getMap("");
+        String sr = (String) staff.get("refreshToken");
+        String sr2 = client.refresh(sr).statusCode(200).extract().path("refreshToken");
+        client.refresh(sr); // reuse: the family is revoked and a warning logged
+        secrets.addAll(List.of(staffPhone, staffPhone.substring(1), "650417", "390582", sr, sr2));
+        if (r2 != null) {
+            secrets.add(r2);
+        }
+
+        // Grace window: the reply to a refresh is lost and the old token comes back from the same device.
+        UUID ownerDevice = UUID.randomUUID();
+        Map<String, Object> os = client.login(o.phone, "564738", ownerDevice).statusCode(200)
+                .extract().jsonPath().getMap("");
+        String or1 = (String) os.get("refreshToken");
+        String lost = client.refresh(or1, ownerDevice).statusCode(200).extract().path("refreshToken");
+        String or3 = client.refresh(or1, ownerDevice).statusCode(200).extract().path("refreshToken");
+        secrets.addAll(List.of(or1, lost, or3, (String) os.get("accessToken")));
+
+        // New recovery code: a wrong PIN, then the right one. A new rate-limit window first,
+        // since the steps above used up most of this phone's attempts.
+        clock.advance(Duration.ofMinutes(16));
+        String ownerAccess = (String) os.get("accessToken");
+        given().header("X-Forwarded-For", client.ip).auth().oauth2(ownerAccess).contentType(ContentType.JSON)
+                .body(Map.of("pin", "102938")).post("/v1/auth/new-recovery-code").then().statusCode(401);
+        String made = given().header("X-Forwarded-For", client.ip).auth().oauth2(ownerAccess)
+                .contentType(ContentType.JSON).body(Map.of("pin", "564738"))
+                .post("/v1/auth/new-recovery-code").then().statusCode(200).extract().path("recoveryCode");
+        secrets.addAll(List.of("102938", made, made.replace("-", "")));
+
+        assertTrue(lines.stream().anyMatch(l -> l.contains("refresh grace used")), "expected the grace warning");
+        assertTrue(lines.stream().anyMatch(l -> l.contains("made a new recovery code")),
+                "expected the new-code line in the log");
+        assertTrue(lines.stream().anyMatch(l -> l.contains("reused")), "expected the reuse warning in the log");
+        assertTrue(lines.stream().anyMatch(l -> l.contains("locked")), "expected the lock warning in the log");
+        for (String line : List.copyOf(lines)) {
+            for (String s : secrets) {
+                assertFalse(line.contains(s), "log line leaks a secret or full phone: " + line);
+            }
+        }
+    }
+}

@@ -1,0 +1,231 @@
+package com.storekeeper.api.sync;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.storekeeper.api.access.Caller;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+
+/**
+ * Parses and checks one pushed record. Wire format: contract/README.md.
+ * Times are epoch milliseconds in device time (JSON integers), for example {@code 1764489600000}.
+ */
+public final class PushRecords {
+
+    /** A device clock may be ahead by at most this much. */
+    public static final Duration MAX_CLOCK_AHEAD = Duration.ofDays(1);
+
+    /**
+     * Times before 2020-01-01 are invalid: they are almost always seconds sent as
+     * milliseconds. It also keeps every time a JSON long, so stored and pushed values compare equal.
+     */
+    public static final long MIN_TIME_MS = 1_577_836_800_000L;
+
+    /** Thing envelope keys that are never stored as fields (the server works them out). */
+    private static final List<String> THING_ENVELOPE_KEYS = List.of("id", "shopId", "kind", "updatedAt");
+
+    public static final String INVALID = "invalid";
+    public static final String SHOP_NOT_ALLOWED = "shop_not_allowed";
+    public static final String SHOP_MISMATCH = "shop_mismatch";
+    public static final String UNKNOWN_TYPE = "unknown_type";
+    public static final String UNKNOWN_KIND = "unknown_kind";
+    public static final String FUTURE_TIME = "future_time";
+    public static final String NON_INTEGER_MONEY = "non_integer_money";
+    public static final String CONFLICT = "conflict";
+
+    public record Event(UUID id, UUID shopId, UUID deviceId, UUID actorId, String type, int v,
+            long createdAt, UUID reversalOf, ObjectNode payload) {
+    }
+
+    public record Thing(UUID id, UUID shopId, String kind, String deviceId, long at, ObjectNode changes) {
+    }
+
+    /** Either a parsed record or the reason it was rejected; {@code id} is the raw id for the response. */
+    public record Checked<T>(String id, T record, String reason) {
+        boolean ok() {
+            return reason == null;
+        }
+    }
+
+    static final class Rejected extends RuntimeException {
+        final String reason;
+
+        Rejected(String reason) {
+            super(reason, null, false, false);
+            this.reason = reason;
+        }
+    }
+
+    private PushRecords() {
+    }
+
+    public static Checked<Event> event(JsonNode n, UUID batchShop, Caller caller, Instant now) {
+        String rawId = n.path("id").asText(null);
+        try {
+            UUID id = uuid(n, "id");
+            UUID shopId = shop(n, batchShop, caller);
+            UUID deviceId = uuid(n, "deviceId");
+            UUID actorId = uuid(n, "actorId");
+            String type = text(n, "type");
+            if (!SyncTypes.isEventType(type)) {
+                throw new Rejected(UNKNOWN_TYPE);
+            }
+            JsonNode v = n.get("v");
+            if (v == null || !v.canConvertToInt() || !v.isIntegralNumber() || v.asInt() < 1 || v.asInt() > Short.MAX_VALUE) {
+                throw new Rejected(INVALID);
+            }
+            long createdAt = notAhead(epochMs(n.get("createdAt")), now);
+            JsonNode rev = n.get("reversalOf");
+            UUID reversalOf = rev == null || rev.isNull() ? null : uuid(n, "reversalOf");
+            JsonNode payload = n.get("payload");
+            if (payload == null || !payload.isObject()) {
+                throw new Rejected(INVALID);
+            }
+            checkMoney(payload);
+            return new Checked<>(rawId, new Event(id, shopId, deviceId, actorId, type, v.asInt(), createdAt,
+                    reversalOf, (ObjectNode) payload), null);
+        } catch (Rejected r) {
+            return new Checked<>(rawId, null, r.reason);
+        }
+    }
+
+    public static Checked<Thing> thing(JsonNode n, UUID batchShop, Caller caller, Instant now) {
+        String rawId = n.path("id").asText(null);
+        try {
+            UUID id = uuid(n, "id");
+            UUID shopId = shop(n, batchShop, caller);
+            String deviceId = uuid(n, "deviceId").toString();
+            String kind = text(n, "kind");
+            if (!SyncTypes.isThingKind(kind)) {
+                throw new Rejected(UNKNOWN_KIND);
+            }
+            long at = notAhead(epochMs(n.get("at")), now);
+            JsonNode changes = n.get("changes");
+            if (changes == null || !changes.isObject()) {
+                throw new Rejected(INVALID);
+            }
+            ObjectNode c = ((ObjectNode) changes).deepCopy();
+            c.remove(THING_ENVELOPE_KEYS);
+            for (String timeField : List.of("createdAt", ThingMerge.DELETED_AT)) {
+                JsonNode t = c.get(timeField);
+                if (t != null && !t.isNull()) {
+                    notAhead(epochMs(t), now);
+                }
+            }
+            checkMoney(c);
+            return new Checked<>(rawId, new Thing(id, shopId, kind, deviceId, at, c), null);
+        } catch (Rejected r) {
+            return new Checked<>(rawId, null, r.reason);
+        }
+    }
+
+    /** Money fields that do not end in Pesewas (contract exceptions, as the app stores them). */
+    public static final Set<String> OTHER_MONEY_FIELDS = Set.of("total_amount", "installmentAmount");
+
+    /** The sale lines, a JSON string holding an array of line objects. */
+    public static final String ITEMS_JSON = "items_json";
+
+    /** Covers {@code ...Pesewas} and {@code ..._pesewas}; any case, so no odd spelling slips through. */
+    static boolean isMoneyField(String name) {
+        return name.toLowerCase(java.util.Locale.ROOT).endsWith("pesewas") || OTHER_MONEY_FIELDS.contains(name);
+    }
+
+    /**
+     * Every money field (name ends in {@code Pesewas} or {@code _pesewas}, or is
+     * {@code total_amount} or {@code installmentAmount}) must be a whole number of pesewas
+     * or null, at any depth, including inside the lines of {@code items_json}. An
+     * {@code items_json} that is not a string holding a JSON array is invalid.
+     */
+    static void checkMoney(JsonNode node) {
+        if (node.isObject()) {
+            Iterator<Map.Entry<String, JsonNode>> it = node.fields();
+            while (it.hasNext()) {
+                Map.Entry<String, JsonNode> e = it.next();
+                JsonNode v = e.getValue();
+                if (isMoneyField(e.getKey()) && !(v.isNull() || (v.isIntegralNumber() && v.canConvertToLong()))) {
+                    throw new Rejected(NON_INTEGER_MONEY);
+                }
+                if (e.getKey().equals(ITEMS_JSON) && !v.isNull()) {
+                    checkMoney(lines(v));
+                }
+                checkMoney(v);
+            }
+        } else if (node.isArray()) {
+            for (JsonNode v : node) {
+                checkMoney(v);
+            }
+        }
+    }
+
+    private static JsonNode lines(JsonNode itemsJson) {
+        if (!itemsJson.isTextual()) {
+            throw new Rejected(INVALID);
+        }
+        JsonNode parsed;
+        try {
+            parsed = LINES.readTree(itemsJson.asText());
+        } catch (JsonProcessingException e) {
+            throw new Rejected(INVALID);
+        }
+        if (parsed == null || !parsed.isArray()) {
+            throw new Rejected(INVALID);
+        }
+        for (JsonNode line : parsed) {
+            if (!line.isObject()) {
+                throw new Rejected(INVALID);
+            }
+        }
+        return parsed;
+    }
+
+    private static final ObjectMapper LINES = new ObjectMapper();
+
+    private static UUID shop(JsonNode n, UUID batchShop, Caller caller) {
+        UUID shopId = uuid(n, "shopId");
+        if (!caller.mayAccess(shopId)) {
+            throw new Rejected(SHOP_NOT_ALLOWED);
+        }
+        if (!shopId.equals(batchShop)) {
+            throw new Rejected(SHOP_MISMATCH);
+        }
+        return shopId;
+    }
+
+    private static long notAhead(long t, Instant now) {
+        if (t > now.toEpochMilli() + MAX_CLOCK_AHEAD.toMillis()) {
+            throw new Rejected(FUTURE_TIME);
+        }
+        return t;
+    }
+
+    /** A time is a JSON integer of epoch milliseconds; an ISO string or a decimal is invalid. */
+    private static long epochMs(JsonNode v) {
+        if (v == null || !v.isIntegralNumber() || !v.canConvertToLong() || v.asLong() < MIN_TIME_MS) {
+            throw new Rejected(INVALID);
+        }
+        return v.asLong();
+    }
+
+    private static UUID uuid(JsonNode n, String field) {
+        try {
+            return UUID.fromString(text(n, field));
+        } catch (IllegalArgumentException e) {
+            throw new Rejected(INVALID);
+        }
+    }
+
+    private static String text(JsonNode n, String field) {
+        JsonNode v = n.get(field);
+        if (v == null || !v.isTextual()) {
+            throw new Rejected(INVALID);
+        }
+        return v.asText();
+    }
+}

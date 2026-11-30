@@ -1,0 +1,19 @@
+{
+  "id": "0193a8c0-0000-7000-8000-000000000102",
+  "shopId": "0193a8c0-0000-7000-8000-0000000000a1",
+  "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
+  "actorId": "0193a8c0-0000-7000-8000-0000000000c1",
+  "type": "payment",
+  "v": 1,
+  "createdAt": 1796030100000,
+  "reversalOf": null,
+  "payload": {
+    "customerId": "0193a8c0-0000-7000-8000-000000000301",
+    "debtId": "0193a8c0-0000-7000-8000-000000000401",
+    "amountPesewas": 1000,
+    "signedAmountPesewas": -1000,
+    "paymentMethod": "cash",
+    "customer_name": "Ama Mensah",
+    "transactionId": "0193a8c0-0000-7000-8000-000000000107"
+  }
+}
