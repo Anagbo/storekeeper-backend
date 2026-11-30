@@ -225,6 +225,19 @@ Response `{"app": string, "quarkus": string}` (`quarkus` is `unknown` if it cann
 `{"status": "UP"|"DOWN", "checks": [{"name": string, "status": "UP"|"DOWN", "data"?: object}]}`,
 `200` when `UP`, `503` when `DOWN`. Liveness has one check, `alive`.
 
+## Deliberate behaviours
+
+These look like gaps but are on purpose; do not "fix" them in the client or the server.
+
+- **A locked user and a wrong PIN get the same answer**: 401 `invalid_credentials`, as does an
+  unknown phone. The client cannot tell a lock from a typo, so it should say "wrong phone or PIN,
+  or too many tries: wait 15 minutes" rather than guess.
+- **Expired, reused and revoked refresh tokens get the same answer**: 401 `invalid_refresh`
+  (also for a revoked device or a disabled user). The client signs in again with the PIN in every case.
+- Both keep the server from telling a caller which phone numbers exist or what happened to an account.
+- **`logout` accepts `deviceId` but does not use it.** The body is the same as refresh, so the
+  client can send what it has; the sign-in to end is found from the refresh token alone.
+
 ## Risks for the pilot
 
 1. **Phone numbers are not verified.** Anyone can register any number that is not taken yet.
