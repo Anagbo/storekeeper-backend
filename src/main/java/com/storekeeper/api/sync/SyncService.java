@@ -1,0 +1,255 @@
+package com.storekeeper.api.sync;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.storekeeper.api.sync.PushRecords.Checked;
+import com.storekeeper.api.sync.PushRecords.Event;
+import com.storekeeper.api.sync.PushRecords.Thing;
+import io.agroal.api.AgroalDataSource;
+import io.micrometer.core.instrument.MeterRegistry;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.inject.Inject;
+import jakarta.transaction.Transactional;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Types;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import org.jboss.logging.Logger;
+
+/**
+ * Applies a push batch for one shop in one transaction, holding
+ * {@code pg_advisory_xact_lock} on the shop so that, per shop, seq order equals
+ * commit order (design 3.3). Every seq comes from the global {@code sync_seq}.
+ */
+@ApplicationScoped
+public class SyncService {
+
+    private static final Logger LOG = Logger.getLogger(SyncService.class);
+
+    public record Rejection(String id, String reason) {
+    }
+
+    public record PushResult(List<String> acceptedIds, List<Rejection> rejected, long cursor) {
+    }
+
+    @Inject
+    AgroalDataSource dataSource;
+
+    @Inject
+    ObjectMapper mapper;
+
+    @Inject
+    MeterRegistry metrics;
+
+    @Transactional
+    public PushResult push(UUID shopId, List<Checked<Event>> events, List<Checked<Thing>> things) {
+        List<String> accepted = new ArrayList<>();
+        List<Rejection> rejected = new ArrayList<>();
+        try (Connection c = dataSource.getConnection()) {
+            lockShop(c, shopId);
+            ensureShop(c, shopId);
+            for (Checked<Event> e : events) {
+                String reason = e.ok() ? applyEvent(c, e.record()) : e.reason();
+                record(e.id(), reason, accepted, rejected);
+            }
+            for (Checked<Thing> t : things) {
+                String reason = t.ok() ? applyThing(c, t.record()) : t.reason();
+                record(t.id(), reason, accepted, rejected);
+            }
+            return new PushResult(accepted, rejected, cursor(c, shopId));
+        } catch (SQLException e) {
+            throw new IllegalStateException("push failed", e);
+        }
+    }
+
+    private void record(String id, String reason, List<String> accepted, List<Rejection> rejected) {
+        if (reason == null) {
+            accepted.add(id);
+        } else {
+            rejected.add(new Rejection(id, reason));
+            metrics.counter("sync.push.rejected", "reason", reason).increment();
+        }
+    }
+
+    static long lockKey(UUID shopId) {
+        return shopId.getMostSignificantBits() ^ shopId.getLeastSignificantBits();
+    }
+
+    private static void lockShop(Connection c, UUID shopId) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement("SELECT pg_advisory_xact_lock(?)")) {
+            ps.setLong(1, lockKey(shopId));
+            ps.execute();
+        }
+    }
+
+    /** Shops are made on the device; the token already vouches for this one. Registration fills the name later. */
+    private static void ensureShop(Connection c, UUID shopId) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement(
+                "INSERT INTO shop (id, name) VALUES (?, '') ON CONFLICT (id) DO NOTHING")) {
+            ps.setObject(1, shopId);
+            ps.executeUpdate();
+        }
+    }
+
+    /** Returns null when accepted (new or identical), else the rejection reason. */
+    private String applyEvent(Connection c, Event e) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement("""
+                INSERT INTO event (id, shop_id, device_id, actor_id, type, v, payload, created_at, reversal_of, seq)
+                VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?::uuid, nextval('sync_seq'))
+                ON CONFLICT (id) DO NOTHING""")) {
+            bindEvent(ps, e, 1);
+            if (ps.executeUpdate() == 1) {
+                return null;
+            }
+        }
+        try (PreparedStatement ps = c.prepareStatement("""
+                SELECT shop_id = ? AND device_id = ? AND actor_id = ? AND type = ? AND v = ?
+                       AND payload = ?::jsonb AND created_at = ? AND reversal_of IS NOT DISTINCT FROM ?::uuid
+                FROM event WHERE id = ?""")) {
+            bindEvent(ps, e, 0);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next() && rs.getBoolean(1)) {
+                    return null;
+                }
+            }
+        }
+        LOG.warnf("rejected event %s for shop %s from device %s: id exists with different content",
+                e.id(), e.shopId(), e.deviceId());
+        return PushRecords.CONFLICT;
+    }
+
+    /** Binds the event columns; with {@code idFirst = 1} the id leads, with 0 it trails. */
+    private void bindEvent(PreparedStatement ps, Event e, int idFirst) throws SQLException {
+        int i = 1;
+        if (idFirst == 1) {
+            ps.setObject(i++, e.id());
+        }
+        ps.setObject(i++, e.shopId());
+        ps.setObject(i++, e.deviceId());
+        ps.setObject(i++, e.actorId());
+        ps.setString(i++, e.type());
+        ps.setShort(i++, (short) e.v());
+        ps.setString(i++, json(e.payload()));
+        ps.setObject(i++, time(e.createdAt()));
+        if (e.reversalOf() == null) {
+            ps.setNull(i++, Types.VARCHAR);
+        } else {
+            ps.setString(i++, e.reversalOf().toString());
+        }
+        if (idFirst == 0) {
+            ps.setObject(i, e.id());
+        }
+    }
+
+    private String applyThing(Connection c, Thing t) throws SQLException {
+        ObjectNode changes = stripCache(t);
+        ThingMerge.State current = null;
+        try (PreparedStatement ps = c.prepareStatement("""
+                SELECT shop_id, kind, data::text, field_clock::text, deleted_at
+                FROM thing WHERE id = ? FOR UPDATE""")) {
+            ps.setObject(1, t.id());
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    if (!t.shopId().equals(rs.getObject(1)) || !t.kind().equals(rs.getString(2))) {
+                        LOG.warnf("rejected thing %s for shop %s: id exists in another shop or kind", t.id(), t.shopId());
+                        return PushRecords.CONFLICT;
+                    }
+                    current = load(rs.getString(3), rs.getString(4), rs.getObject(5, OffsetDateTime.class));
+                }
+            }
+        }
+        if (current == null && changes.isEmpty()) {
+            return null;
+        }
+        ThingMerge.State base = current == null ? ThingMerge.State.empty() : current;
+        ThingMerge.State merged = ThingMerge.merge(base, changes, t.at(), t.deviceId());
+        if (current == null) {
+            try (PreparedStatement ps = c.prepareStatement("""
+                    INSERT INTO thing (id, shop_id, kind, data, field_clock, updated_at, deleted_at, seq)
+                    VALUES (?, ?, ?, ?::jsonb, ?::jsonb, ?, ?, nextval('sync_seq'))""")) {
+                ps.setObject(1, t.id());
+                ps.setObject(2, t.shopId());
+                ps.setString(3, t.kind());
+                ps.setString(4, json(merged.data()));
+                ps.setString(5, json(merged.clock()));
+                ps.setObject(6, time(merged.updatedAt()));
+                ps.setObject(7, time(merged.deletedAt()));
+                ps.executeUpdate();
+            }
+        } else if (!merged.fields().equals(current.fields()) || !merged.clock().equals(current.clock())) {
+            try (PreparedStatement ps = c.prepareStatement("""
+                    UPDATE thing SET data = ?::jsonb, field_clock = ?::jsonb, updated_at = ?, deleted_at = ?,
+                                     seq = nextval('sync_seq')
+                    WHERE shop_id = ? AND id = ?""")) {
+                ps.setString(1, json(merged.data()));
+                ps.setString(2, json(merged.clock()));
+                ps.setObject(3, time(merged.updatedAt()));
+                ps.setObject(4, time(merged.deletedAt()));
+                ps.setObject(5, t.shopId());
+                ps.setObject(6, t.id());
+                ps.executeUpdate();
+            }
+        }
+        return null;
+    }
+
+    private ObjectNode stripCache(Thing t) {
+        ObjectNode changes = t.changes();
+        for (String field : CacheFields.forKind(t.kind())) {
+            if (changes.remove(field) != null) {
+                metrics.counter("sync.push.cache.stripped", "kind", t.kind(), "field", field).increment();
+            }
+        }
+        return changes;
+    }
+
+    private ThingMerge.State load(String data, String clock, OffsetDateTime deletedAt) {
+        try {
+            ObjectNode fields = (ObjectNode) mapper.readTree(data);
+            ObjectNode fieldClock = (ObjectNode) mapper.readTree(clock);
+            if (fieldClock.has(ThingMerge.DELETED_AT)) {
+                if (deletedAt == null) {
+                    fields.putNull(ThingMerge.DELETED_AT);
+                } else {
+                    fields.put(ThingMerge.DELETED_AT, deletedAt.toInstant().toString());
+                }
+            }
+            return new ThingMerge.State(fields, fieldClock);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    static long cursor(Connection c, UUID shopId) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement("""
+                SELECT GREATEST(COALESCE((SELECT max(seq) FROM event WHERE shop_id = ?), 0),
+                                COALESCE((SELECT max(seq) FROM thing WHERE shop_id = ?), 0))""")) {
+            ps.setObject(1, shopId);
+            ps.setObject(2, shopId);
+            try (ResultSet rs = ps.executeQuery()) {
+                rs.next();
+                return rs.getLong(1);
+            }
+        }
+    }
+
+    private String json(Object node) {
+        try {
+            return mapper.writeValueAsString(node);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static OffsetDateTime time(Instant t) {
+        return t == null ? null : OffsetDateTime.ofInstant(t, ZoneOffset.UTC);
+    }
+}
