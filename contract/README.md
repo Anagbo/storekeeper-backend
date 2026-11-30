@@ -8,6 +8,7 @@ wire format and the merge rules.
 - `events/` – one file per event type (`transaction`, `payment`, `reminder`, `signature`, `stockEvent`, `attentionAck`).
 - `things/` – one file per thing kind (`product`, `customer`, `supplier`, `debt`, `shop`).
 - `batches/` – scenarios: a merge of two devices, a tombstone against an older update, cache fields that get stripped, a debt collection (payment and income pair).
+- `auth/` – one file per sign-in endpoint (`method`, `path`, `bearer` (`null`, `owner` or `salesperson`), `request`, `status`, `response`; `null` means no body), and `auth/errors/` one per error the client must handle (wrong PIN, locked, rate limited, revoked device, reused refresh token, unregistered shop, missing token, salesperson on an owner endpoint). `AuthContractTest` calls each endpoint with the request (ids, phones, PINs and tokens swapped for live ones) and checks the answer has exactly the fixture's status, field names and JSON types; values may differ. The tables are in `docs/auth.md`.
 
 Payload fields follow what the app stores. The server stores payloads as JSON and only checks
 times, money and `items_json`. Ids are fixed, so tests replace them (and `shopId`) with fresh
