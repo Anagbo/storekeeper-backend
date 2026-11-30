@@ -69,6 +69,21 @@ class SyncPushTest {
     }
 
     @Test
+    void pushForAnUnregisteredShopIsRejectedAndCreatesNothing() {
+        UUID e = UUID.randomUUID();
+        String token = TestTokens.unregistered(UUID.randomUUID(), "owner", shop);
+        given().auth().oauth2(token).contentType(ContentType.JSON)
+                .body(batch(event(e, "payment", "500"), ""))
+                .post("/v1/sync/push")
+                .then().statusCode(404)
+                .body("error", equalTo("shop_not_registered"));
+        given().auth().oauth2(token).queryParam("shopId", shop.toString())
+                .get("/v1/sync/pull")
+                .then().statusCode(200)
+                .body("events", empty());
+    }
+
+    @Test
     void missingShopIdIs400() {
         given().auth().oauth2(TestTokens.owner(shop)).contentType(ContentType.JSON)
                 .body("{\"deviceId\":\"" + device + "\"}")

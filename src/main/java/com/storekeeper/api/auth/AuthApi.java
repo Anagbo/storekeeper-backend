@@ -1,0 +1,85 @@
+package com.storekeeper.api.auth;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import java.util.List;
+
+/**
+ * Request and response bodies of the sign-in endpoints. Times are epoch ms.
+ * Every record that carries a PIN, code or token hides it from {@code toString}.
+ */
+public final class AuthApi {
+
+    private static final String HIDDEN = "[secrets hidden]";
+
+    private AuthApi() {
+    }
+
+    public record RegisterShop(String phone, String pin, String name, String shopId, String shopName, String country,
+            String deviceId, String deviceName) {
+        @Override
+        public String toString() {
+            return "RegisterShop" + HIDDEN;
+        }
+    }
+
+    public record Login(String phone, String pin, String deviceId, String deviceName) {
+        @Override
+        public String toString() {
+            return "Login" + HIDDEN;
+        }
+    }
+
+    public record ChangePin(String phone, String pin, String newPin, String deviceId, String deviceName) {
+        @Override
+        public String toString() {
+            return "ChangePin" + HIDDEN;
+        }
+    }
+
+    public record RecoverOwnerPin(String phone, String recoveryCode, String newPin, String deviceId,
+            String deviceName) {
+        @Override
+        public String toString() {
+            return "RecoverOwnerPin" + HIDDEN;
+        }
+    }
+
+    public record RefreshRequest(String refreshToken) {
+        @Override
+        public String toString() {
+            return "RefreshRequest" + HIDDEN;
+        }
+    }
+
+    public record NewShop(String shopId, String shopName, String country) {
+    }
+
+    public record NewStaff(String name, String phone, String tempPin) {
+        @Override
+        public String toString() {
+            return "NewStaff" + HIDDEN;
+        }
+    }
+
+    public record ResetPin(String tempPin) {
+        @Override
+        public String toString() {
+            return "ResetPin" + HIDDEN;
+        }
+    }
+
+    /** Tokens for one device. {@code recoveryCode} only after registration and recovery: show it once. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Session(String accessToken, long accessExpiresAt, String refreshToken, long refreshExpiresAt,
+            String userId, String role, List<String> shopIds, String deviceId, String recoveryCode) {
+        @Override
+        public String toString() {
+            return "Session[userId=" + userId + ", role=" + role + ", deviceId=" + deviceId + "]";
+        }
+    }
+
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    public record Device(String id, String userId, String userName, String role, String shopId, String name,
+            long registeredAt, Long lastSeenAt, Long revokedAt) {
+    }
+}

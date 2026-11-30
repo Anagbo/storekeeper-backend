@@ -21,4 +21,22 @@ public interface CallerSource {
         }
         return caller;
     }
+
+    /** The caller, if they signed in as owner; otherwise 403. */
+    default Caller requireOwner() {
+        Caller caller = current();
+        if (!caller.isOwner()) {
+            throw new ForbiddenException("owner only");
+        }
+        return caller;
+    }
+
+    /** The caller, if they are the owner of {@code shopId}; otherwise 403. */
+    default Caller requireOwnerOf(UUID shopId) {
+        Caller caller = requireOwner();
+        if (!caller.mayAccess(shopId)) {
+            throw new ForbiddenException("shop not allowed");
+        }
+        return caller;
+    }
 }

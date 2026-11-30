@@ -29,7 +29,7 @@ ones before pushing.
 ```json
 { "deviceId": "uuid", "batchId": "uuid", "shopId": "uuid", "events": [], "things": [] }
 ```
-At most 200 records and 256 KB (after gzip) per batch, otherwise 413. A `shopId` not in the token is 403.
+At most 200 records and 256 KB (after gzip) per batch, otherwise 413. A `shopId` not in the token is 403. A shop that was never registered (`POST /v1/auth/register-shop` or `POST /v1/shops`) is 404 `{"error": "shop_not_registered"}` for the whole batch: a push never creates a shop.
 
 Event: `{ id, shopId, deviceId, actorId, type, v, createdAt, reversalOf, payload: {...} }`. Immutable. A repeat with identical content is accepted. Different content under an existing id is rejected (`conflict`).
 

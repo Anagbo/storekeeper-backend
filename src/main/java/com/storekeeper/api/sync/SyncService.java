@@ -12,6 +12,9 @@ import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
+import jakarta.ws.rs.WebApplicationException;
+import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -22,6 +25,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.jboss.logging.Logger;
 
@@ -34,6 +38,9 @@ import org.jboss.logging.Logger;
 public class SyncService {
 
     private static final Logger LOG = Logger.getLogger(SyncService.class);
+
+    /** Whole push refused with 404: the shop was never registered. */
+    public static final String SHOP_NOT_REGISTERED = "shop_not_registered";
 
     public record Rejection(String id, String reason) {
     }
@@ -142,7 +149,7 @@ public class SyncService {
         List<Rejection> rejected = new ArrayList<>();
         try (Connection c = dataSource.getConnection()) {
             lockShop(c, shopId);
-            ensureShop(c, shopId);
+            requireRegisteredShop(c, shopId);
             for (Checked<Event> e : events) {
                 String reason = e.ok() ? applyEvent(c, e.record()) : e.reason();
                 record(e.id(), reason, accepted, rejected);
@@ -177,12 +184,17 @@ public class SyncService {
         }
     }
 
-    /** Shops are made on the device; the token already vouches for this one. Registration fills the name later. */
-    private static void ensureShop(Connection c, UUID shopId) throws SQLException {
-        try (PreparedStatement ps = c.prepareStatement(
-                "INSERT INTO shop (id, name) VALUES (?, '') ON CONFLICT (id) DO NOTHING")) {
+    /** Shops are made on the device and registered through /v1/auth or /v1/shops; a push never creates one. */
+    private static void requireRegisteredShop(Connection c, UUID shopId) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement("SELECT 1 FROM shop WHERE id = ?")) {
             ps.setObject(1, shopId);
-            ps.executeUpdate();
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) {
+                    LOG.warnf("rejected push for unregistered shop %s", shopId);
+                    throw new WebApplicationException(Response.status(404).type(MediaType.APPLICATION_JSON)
+                            .entity(Map.of("error", SHOP_NOT_REGISTERED)).build());
+                }
+            }
         }
     }
 
