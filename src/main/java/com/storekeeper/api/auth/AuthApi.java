@@ -108,4 +108,12 @@ public final class AuthApi {
     @JsonInclude(JsonInclude.Include.ALWAYS)
     public record DeviceUser(String userId, String userName, String role, long lastLoginAt) {
     }
+
+    /**
+     * Result of a device revoke: the caller's users whose sessions on it ended, and whether the
+     * device itself is now blocked (only when no user of another shop is linked to it).
+     */
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    public record DeviceRevoke(List<String> endedSessionsFor, boolean deviceBlocked) {
+    }
 }

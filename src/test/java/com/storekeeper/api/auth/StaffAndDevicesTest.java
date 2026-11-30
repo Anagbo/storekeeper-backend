@@ -9,6 +9,7 @@ import static org.hamcrest.Matchers.hasItems;
 import static org.hamcrest.Matchers.hasKey;
 import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
+import static org.hamcrest.Matchers.nullValue;
 
 import io.quarkus.test.junit.QuarkusTest;
 import io.restassured.http.ContentType;
@@ -122,7 +123,9 @@ class StaffAndDevicesTest {
                 .body("find { it.id == '%s' }.users[0].role".formatted(s.deviceId), equalTo("salesperson"));
 
         given().auth().oauth2(s.owner.access()).post("/v1/devices/" + s.deviceId + "/revoke")
-                .then().statusCode(204);
+                .then().statusCode(200)
+                .body("endedSessionsFor", contains(s.userId))
+                .body("deviceBlocked", equalTo(true));
         client.refresh(s.refresh).statusCode(401);
         client.login(s.phone, StaffFixture.NEW_PIN, s.deviceId)
                 .statusCode(403).body("error", equalTo("device_revoked"));
@@ -174,11 +177,14 @@ class StaffAndDevicesTest {
     }
 
     @Test
-    void revokingASharedDeviceEndsEveryonesSessions() {
+    void revokingADeviceSharedWithinOneShopEndsEveryonesSessionsAndBlocksIt() {
         StaffFixture s = StaffFixture.create(client);
         String ownerRefresh = ownerOnSharedDevice(s);
+        String ownerId = (String) s.owner.session.get("userId");
         given().auth().oauth2(s.owner.access()).post("/v1/devices/" + s.deviceId + "/revoke")
-                .then().statusCode(204);
+                .then().statusCode(200)
+                .body("endedSessionsFor", containsInAnyOrder(ownerId, s.userId))
+                .body("deviceBlocked", equalTo(true));
         client.refresh(ownerRefresh).statusCode(401);
         client.refresh(s.refresh).statusCode(401);
         client.login(s.owner.phone, AuthClient.PIN, s.deviceId).statusCode(403).body("error", equalTo("device_revoked"));
@@ -211,6 +217,41 @@ class StaffAndDevicesTest {
         given().auth().oauth2(other.access()).get("/v1/devices")
                 .then().statusCode(200)
                 .body("find { it.id == '%s' }.users.userId".formatted(s.deviceId), contains(otherId));
+    }
+
+    @Test
+    void revokingADeviceSharedAcrossShopsEndsOnlyTheCallersSessions() {
+        StaffFixture s = StaffFixture.create(client);
+        String ownerRefresh = ownerOnSharedDevice(s);
+        String ownerId = (String) s.owner.session.get("userId");
+        AuthClient.Owner other = client.newOwner();
+        String otherRefresh = client.login(other.phone, AuthClient.PIN, s.deviceId).statusCode(200)
+                .extract().path("refreshToken");
+
+        given().auth().oauth2(s.owner.access()).post("/v1/devices/" + s.deviceId + "/revoke")
+                .then().statusCode(200)
+                .body("endedSessionsFor", containsInAnyOrder(ownerId, s.userId))
+                .body("deviceBlocked", equalTo(false));
+        // Shop A's users are signed out of that device.
+        client.refresh(ownerRefresh).statusCode(401);
+        client.refresh(s.refresh).statusCode(401);
+        // Shop B's user keeps a working session, and the device is not blocked.
+        client.refresh(otherRefresh).statusCode(200);
+        client.login(other.phone, AuthClient.PIN, s.deviceId).statusCode(200);
+        given().auth().oauth2(other.access()).get("/v1/devices")
+                .then().statusCode(200)
+                .body("find { it.id == '%s' }.revokedAt".formatted(s.deviceId), nullValue());
+    }
+
+    @Test
+    void anOwnerWithNoUserOnTheDeviceGets404AndChangesNothing() {
+        StaffFixture s = StaffFixture.create(client);
+        AuthClient.Owner other = client.newOwner();
+        given().auth().oauth2(other.access()).post("/v1/devices/" + s.deviceId + "/revoke")
+                .then().statusCode(404);
+        given().auth().oauth2(other.access()).post("/v1/devices/" + UUID.randomUUID() + "/revoke")
+                .then().statusCode(404);
+        client.refresh(s.refresh).statusCode(200);
     }
 
     @Test

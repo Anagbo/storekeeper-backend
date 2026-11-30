@@ -514,25 +514,43 @@ public class AuthService {
     }
 
     /**
-     * Revokes a device for everyone on it: every user's refresh tokens on it stop at once,
-     * their access tokens within {@link AccessTokens#TTL}. The owner must see the device
-     * ({@link #devices}).
+     * Ends the sessions of the owner's shops' users on a device: their refresh tokens on it stop at
+     * once, their access tokens within {@link AccessTokens#TTL}. Users of other shops keep theirs.
+     * The device itself is blocked only when every user linked to it belongs to the owner's shops.
+     * The owner must see the device ({@link #devices}).
      */
     @Transactional
-    public void revokeDevice(UUID ownerId, UUID deviceId) {
+    public AuthApi.DeviceRevoke revokeDevice(UUID ownerId, UUID deviceId) {
         Instant now = clock.now();
         try (Connection c = dataSource.getConnection()) {
             if (!hasRole(c, ownerId, Role.OWNER)) {
                 throw new AuthFailure(403, "owner_only");
             }
-            if (Sql.one(c, "SELECT 1 FROM device_user WHERE device_id = ? AND user_id IN (" + OWNERS_SHOP_USERS
-                    + ") LIMIT 1", rs -> 1, deviceId, ownerId) == null) {
+            // Same lock as sign-in (attachDevice), so no user is linked while we decide.
+            Sql.one(c, "SELECT 1 FROM device WHERE id = ? FOR UPDATE", rs -> 1, deviceId);
+            record Linked(UUID userId, boolean ours) {
+            }
+            List<Linked> linked = Sql.list(c, "SELECT du.user_id, du.user_id IN (" + OWNERS_SHOP_USERS
+                    + ") AS ours FROM device_user du WHERE du.device_id = ? ORDER BY du.user_id",
+                    rs -> new Linked(rs.getObject("user_id", UUID.class), rs.getBoolean("ours")),
+                    ownerId, deviceId);
+            List<UUID> ours = linked.stream().filter(Linked::ours).map(Linked::userId).toList();
+            if (ours.isEmpty()) {
                 throw new AuthFailure(404, "not_found");
             }
-            Sql.update(c, "UPDATE device SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", now, deviceId);
-            int n = Sql.update(c, "UPDATE refresh_token SET revoked_at = ? WHERE device_id = ? AND revoked_at IS NULL",
-                    now, deviceId);
-            LOG.infof("owner %s revoked device %s (%d live tokens)", ownerId, deviceId, n);
+            boolean block = ours.size() == linked.size();
+            if (block) {
+                Sql.update(c, "UPDATE device SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", now, deviceId);
+            }
+            int n = 0;
+            for (UUID userId : ours) {
+                n += Sql.update(c, """
+                        UPDATE refresh_token SET revoked_at = ?
+                        WHERE device_id = ? AND user_id = ? AND revoked_at IS NULL""", now, deviceId, userId);
+            }
+            LOG.infof("owner %s revoked device %s for %d users (%d live tokens, device blocked: %s)",
+                    ownerId, deviceId, ours.size(), n, block);
+            return new AuthApi.DeviceRevoke(ours.stream().map(UUID::toString).toList(), block);
         } catch (SQLException e) {
             throw new IllegalStateException("revoke device failed", e);
         }
