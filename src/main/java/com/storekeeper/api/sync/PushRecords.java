@@ -5,8 +5,6 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.storekeeper.api.access.Caller;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.format.DateTimeParseException;
-import java.time.temporal.ChronoUnit;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -14,12 +12,18 @@ import java.util.UUID;
 
 /**
  * Parses and checks one pushed record. Wire format: contract/README.md.
- * Times are ISO-8601 instants in device time, for example {@code 2026-11-30T08:00:00Z}.
+ * Times are epoch milliseconds in device time (JSON integers), for example {@code 1764489600000}.
  */
 public final class PushRecords {
 
     /** A device clock may be ahead by at most this much. */
     public static final Duration MAX_CLOCK_AHEAD = Duration.ofDays(1);
+
+    /**
+     * Times before 2020-01-01 are invalid: they are almost always seconds sent as
+     * milliseconds. It also keeps every time a JSON long, so stored and pushed values compare equal.
+     */
+    public static final long MIN_TIME_MS = 1_577_836_800_000L;
 
     /** Thing envelope keys that are never stored as fields (the server works them out). */
     private static final List<String> THING_ENVELOPE_KEYS = List.of("id", "shopId", "kind", "updatedAt");
@@ -34,10 +38,10 @@ public final class PushRecords {
     public static final String CONFLICT = "conflict";
 
     public record Event(UUID id, UUID shopId, UUID deviceId, UUID actorId, String type, int v,
-            Instant createdAt, UUID reversalOf, ObjectNode payload) {
+            long createdAt, UUID reversalOf, ObjectNode payload) {
     }
 
-    public record Thing(UUID id, UUID shopId, String kind, String deviceId, Instant at, ObjectNode changes) {
+    public record Thing(UUID id, UUID shopId, String kind, String deviceId, long at, ObjectNode changes) {
     }
 
     /** Either a parsed record or the reason it was rejected; {@code id} is the raw id for the response. */
@@ -74,7 +78,7 @@ public final class PushRecords {
             if (v == null || !v.canConvertToInt() || !v.isIntegralNumber() || v.asInt() < 1 || v.asInt() > Short.MAX_VALUE) {
                 throw new Rejected(INVALID);
             }
-            Instant createdAt = notAhead(instant(n.get("createdAt")), now);
+            long createdAt = notAhead(epochMs(n.get("createdAt")), now);
             JsonNode rev = n.get("reversalOf");
             UUID reversalOf = rev == null || rev.isNull() ? null : uuid(n, "reversalOf");
             JsonNode payload = n.get("payload");
@@ -99,7 +103,7 @@ public final class PushRecords {
             if (!SyncTypes.isThingKind(kind)) {
                 throw new Rejected(UNKNOWN_KIND);
             }
-            Instant at = notAhead(instant(n.get("at")), now);
+            long at = notAhead(epochMs(n.get("at")), now);
             JsonNode changes = n.get("changes");
             if (changes == null || !changes.isObject()) {
                 throw new Rejected(INVALID);
@@ -109,11 +113,7 @@ public final class PushRecords {
             for (String timeField : List.of("createdAt", ThingMerge.DELETED_AT)) {
                 JsonNode t = c.get(timeField);
                 if (t != null && !t.isNull()) {
-                    Instant parsed = notAhead(instant(t), now);
-                    if (timeField.equals(ThingMerge.DELETED_AT)) {
-                        // stored in a timestamptz column (microseconds): normalise so a repeat compares equal
-                        c.put(timeField, parsed.truncatedTo(ChronoUnit.MICROS).toString());
-                    }
+                    notAhead(epochMs(t), now);
                 }
             }
             checkMoney(c);
@@ -153,22 +153,19 @@ public final class PushRecords {
         return shopId;
     }
 
-    private static Instant notAhead(Instant t, Instant now) {
-        if (t.isAfter(now.plus(MAX_CLOCK_AHEAD))) {
+    private static long notAhead(long t, Instant now) {
+        if (t > now.toEpochMilli() + MAX_CLOCK_AHEAD.toMillis()) {
             throw new Rejected(FUTURE_TIME);
         }
         return t;
     }
 
-    private static Instant instant(JsonNode v) {
-        if (v == null || !v.isTextual()) {
+    /** A time is a JSON integer of epoch milliseconds; an ISO string or a decimal is invalid. */
+    private static long epochMs(JsonNode v) {
+        if (v == null || !v.isIntegralNumber() || !v.canConvertToLong() || v.asLong() < MIN_TIME_MS) {
             throw new Rejected(INVALID);
         }
-        try {
-            return Instant.parse(v.asText());
-        } catch (DateTimeParseException e) {
-            throw new Rejected(INVALID);
-        }
+        return v.asLong();
     }
 
     private static UUID uuid(JsonNode n, String field) {

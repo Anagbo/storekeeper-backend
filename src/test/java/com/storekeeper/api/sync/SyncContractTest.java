@@ -400,16 +400,60 @@ class SyncContractTest {
 
     @Test
     void aClockAWeekAheadIsRejected() {
-        String weekAhead = Instant.now().plus(7, ChronoUnit.DAYS).toString();
+        long weekAhead = Instant.now().plus(7, ChronoUnit.DAYS).toEpochMilli();
         ObjectNode event = Fixtures.record("events/payment.json", shop);
         event.put("createdAt", weekAhead);
         ObjectNode thing = Fixtures.record("things/customer.json", shop);
         thing.put("at", weekAhead);
+        ObjectNode deletedAhead = Fixtures.record("things/customer.json", shop);
+        ((ObjectNode) deletedAhead.get("changes")).put("deletedAt", weekAhead);
         ObjectNode ok = Fixtures.record("events/payment.json", shop);
-        ok.put("createdAt", Instant.now().plus(1, ChronoUnit.HOURS).toString());
-        JsonNode res = push(Fixtures.batch(shop, deviceA, List.of(event, ok), List.of(thing)));
+        ok.put("createdAt", Instant.now().plus(1, ChronoUnit.HOURS).toEpochMilli());
+        JsonNode res = push(Fixtures.batch(shop, deviceA, List.of(event, ok), List.of(thing, deletedAhead)));
         assertEquals(List.of(ok.get("id").asText()), ids(res.get("acceptedIds")));
-        assertEquals(List.of("future_time", "future_time"), res.get("rejected").findValuesAsText("reason"));
+        assertEquals(List.of("future_time", "future_time", "future_time"), res.get("rejected").findValuesAsText("reason"));
+    }
+
+    @Test
+    void timesMustBeEpochMillisecondIntegers() {
+        ObjectNode iso = Fixtures.record("events/payment.json", shop);
+        iso.put("createdAt", "2026-11-30T09:15:00Z");
+        ObjectNode decimal = Fixtures.record("events/payment.json", shop);
+        decimal.put("createdAt", 1796030100000.5);
+        ObjectNode seconds = Fixtures.record("events/payment.json", shop);
+        seconds.put("createdAt", 1796030100L);
+        ObjectNode isoAt = Fixtures.record("things/customer.json", shop);
+        isoAt.put("at", "2026-11-30T07:05:00Z");
+        ObjectNode isoDeleted = Fixtures.record("things/customer.json", shop);
+        ((ObjectNode) isoDeleted.get("changes")).put("deletedAt", "2026-11-30T07:05:00Z");
+        ObjectNode isoCreated = Fixtures.record("things/customer.json", shop);
+        ((ObjectNode) isoCreated.get("changes")).put("createdAt", "2026-11-30T07:05:00Z");
+        JsonNode res = push(Fixtures.batch(shop, deviceA, List.of(iso, decimal, seconds),
+                List.of(isoAt, isoDeleted, isoCreated)));
+        assertEquals(0, res.get("acceptedIds").size(), res.toString());
+        assertEquals(Collections.nCopies(6, "invalid"), res.get("rejected").findValuesAsText("reason"));
+    }
+
+    @Test
+    void timesComeBackAsTheSameEpochMilliseconds() {
+        ObjectNode customer = Fixtures.record("things/customer.json", shop);
+        ObjectNode deleted = Fixtures.record("things/customer.json", shop);
+        deleted.put("at", 1796022300123L);
+        ((ObjectNode) deleted.get("changes")).put("deletedAt", 1796022300123L);
+        ObjectNode sale = Fixtures.record("events/transaction.json", shop);
+        push(Fixtures.batch(shop, deviceA, List.of(sale), List.of(customer, deleted)));
+        JsonNode pulled = pullAll(owner);
+
+        JsonNode event = pulled.get("events").get(0);
+        assertEquals(1796025600120L, event.get("createdAt").asLong());
+        assertTrue(event.get("createdAt").isIntegralNumber());
+        assertTrue(event.get("receivedAt").isIntegralNumber());
+        JsonNode got = thing(pulled, deleted.get("id").asText());
+        assertEquals(1796022300123L, got.get("deletedAt").asLong());
+        assertEquals(1796022300123L, got.get("updatedAt").asLong());
+        assertEquals(1796022300123L, got.get("fieldClock").get("deletedAt").get("t").asLong());
+        assertEquals(1796022300000L, got.get("data").get("createdAt").asLong());
+        assertTrue(thing(pulled, customer.get("id").asText()).get("updatedAt").isIntegralNumber());
     }
 
     @Test

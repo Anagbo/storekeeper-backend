@@ -3,7 +3,6 @@ package com.storekeeper.api.sync;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import java.time.Instant;
 import java.util.Iterator;
 import java.util.Map;
 
@@ -11,7 +10,7 @@ import java.util.Map;
  * Field-by-field last-write-wins merge for things (design 3.4, data model 4).
  *
  * <p>State is {@code fields} (every field, including {@code deletedAt}) and
- * {@code clock} ({@code {"field": {"t": "<ISO instant>", "d": "<deviceId>"}}}).
+ * {@code clock} ({@code {"field": {"t": <epoch ms>, "d": "<deviceId>"}}}).
  * A change is {@code {field: value}} stamped with {@code (at, deviceId)}.
  * For each field the later {@code (t, d)} wins; a full tie is broken by the value's
  * JSON text so the result never depends on arrival order.
@@ -36,12 +35,12 @@ public final class ThingMerge {
             return new State(fields.deepCopy(), clock.deepCopy());
         }
 
-        /** The latest t in the clock, or null if nothing was ever written. */
-        public Instant updatedAt() {
-            Instant max = null;
+        /** The latest t in the clock (epoch ms), or null if nothing was ever written. */
+        public Long updatedAt() {
+            Long max = null;
             for (JsonNode entry : clock) {
-                Instant t = Instant.parse(entry.get("t").asText());
-                if (max == null || t.isAfter(max)) {
+                long t = entry.get("t").asLong();
+                if (max == null || t > max) {
                     max = t;
                 }
             }
@@ -55,9 +54,10 @@ public final class ThingMerge {
             return d;
         }
 
-        public Instant deletedAt() {
+        /** Epoch ms, or null when not deleted. */
+        public Long deletedAt() {
             JsonNode v = fields.get(DELETED_AT);
-            return v == null || v.isNull() ? null : Instant.parse(v.asText());
+            return v == null || v.isNull() ? null : v.asLong();
         }
     }
 
@@ -65,9 +65,8 @@ public final class ThingMerge {
     }
 
     /** Returns a new state; {@code current} is not changed. */
-    public static State merge(State current, ObjectNode changes, Instant at, String deviceId) {
+    public static State merge(State current, ObjectNode changes, long at, String deviceId) {
         State out = current.copy();
-        String t = at.toString();
         Iterator<Map.Entry<String, JsonNode>> it = changes.fields();
         while (it.hasNext()) {
             Map.Entry<String, JsonNode> change = it.next();
@@ -77,15 +76,15 @@ public final class ThingMerge {
             if (stamp == null || wins(at, deviceId, value, stamp, out.fields.get(field))) {
                 out.fields.set(field, value.deepCopy());
                 ObjectNode s = out.clock.putObject(field);
-                s.put("t", t);
+                s.put("t", at);
                 s.put("d", deviceId);
             }
         }
         return out;
     }
 
-    private static boolean wins(Instant at, String deviceId, JsonNode value, JsonNode stamp, JsonNode current) {
-        int byTime = at.compareTo(Instant.parse(stamp.get("t").asText()));
+    private static boolean wins(long at, String deviceId, JsonNode value, JsonNode stamp, JsonNode current) {
+        int byTime = Long.compare(at, stamp.get("t").asLong());
         if (byTime != 0) {
             return byTime > 0;
         }

@@ -28,7 +28,7 @@ class SyncPushTest {
     String event(UUID id, String type, String money) {
         return """
                 {"id":"%s","shopId":"%s","deviceId":"%s","actorId":"%s","type":"%s","v":1,
-                 "createdAt":"2026-11-30T08:00:00Z","payload":{"amountPesewas":%s}}"""
+                 "createdAt":1796025600000,"payload":{"amountPesewas":%s}}"""
                 .formatted(id, shop, device, device, type, money);
     }
 
@@ -37,7 +37,7 @@ class SyncPushTest {
         UUID e = UUID.randomUUID();
         UUID t = UUID.randomUUID();
         String thing = """
-                {"id":"%s","shopId":"%s","deviceId":"%s","kind":"product","at":"2026-11-30T08:00:00Z",
+                {"id":"%s","shopId":"%s","deviceId":"%s","kind":"product","at":1796025600000,
                  "changes":{"name":"Milo","defaultPricePesewas":1200}}""".formatted(t, shop, device);
         given().auth().oauth2(TestTokens.owner(shop)).contentType(ContentType.JSON)
                 .body(batch(event(e, "payment", "500"), thing))

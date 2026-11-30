@@ -15,7 +15,7 @@ pushing.
 
 ## Rules
 - Money is integer minor units (pesewas). Any field whose name ends in `Pesewas`, at any depth, must be an integer or null.
-- Times are ISO-8601 instants in device time (`2026-11-30T08:00:00Z`). Not more than one day ahead of the server.
+- Times (`createdAt`, `updatedAt`, `deletedAt`, a thing change's `at`, field-clock `t`, pulled `receivedAt`) are epoch milliseconds in device time, as JSON integers (`1796025600000`). An ISO string, a decimal or a value before 2020 (seconds sent by mistake) is `invalid`. Not more than one day (86 400 000 ms) ahead of the server, else `future_time`.
 - Ids are UUIDs (v7) made on the device. JSON is camelCase.
 
 ## Push: `POST /v1/sync/push` (bearer token)
@@ -38,8 +38,8 @@ Reasons: `invalid`, `shop_not_allowed`, `shop_mismatch` (record shop is not the 
 ## Pull: `GET /v1/sync/pull?shopId=&since=0&limit=500`
 ```json
 {
-  "events": [{ "id": "", "shopId": "", "deviceId": "", "actorId": "", "type": "", "v": 1, "createdAt": "", "receivedAt": "", "reversalOf": null, "payload": {}, "seq": 1 }],
-  "things": [{ "id": "", "shopId": "", "kind": "", "data": {}, "fieldClock": { "name": { "t": "", "d": "" } }, "updatedAt": "", "deletedAt": null, "seq": 2 }],
+  "events": [{ "id": "", "shopId": "", "deviceId": "", "actorId": "", "type": "", "v": 1, "createdAt": 1796025600000, "receivedAt": 1796025601234, "reversalOf": null, "payload": {}, "seq": 1 }],
+  "things": [{ "id": "", "shopId": "", "kind": "", "data": {}, "fieldClock": { "name": { "t": 1796025600000, "d": "" } }, "updatedAt": 1796025600000, "deletedAt": null, "seq": 2 }],
   "cursor": 2,
   "hasMore": false
 }

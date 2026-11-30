@@ -5,7 +5,7 @@
   "actorId": "0193a8c0-0000-7000-8000-0000000000c1",
   "type": "transaction",
   "v": 1,
-  "createdAt": "2026-11-30T08:00:00.120Z",
+  "createdAt": 1796025600120,
   "reversalOf": null,
   "payload": {
     "customerId": "0193a8c0-0000-7000-8000-000000000301",

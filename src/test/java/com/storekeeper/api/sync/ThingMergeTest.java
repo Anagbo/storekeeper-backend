@@ -3,11 +3,11 @@ package com.storekeeper.api.sync;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.storekeeper.api.sync.ThingMerge.State;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -19,9 +19,14 @@ class ThingMergeTest {
 
     static final String DEV_A = "0190a000-0000-7000-8000-00000000000a";
     static final String DEV_B = "0190a000-0000-7000-8000-00000000000b";
-    static final Instant T0 = Instant.parse("2026-11-30T08:00:00Z");
+    /** 2026-11-30T08:00:00Z in epoch ms. */
+    static final long T0 = 1796025600000L;
 
-    record Change(ObjectNode fields, Instant at, String device) {
+    record Change(ObjectNode fields, long at, String device) {
+    }
+
+    static long plusSeconds(long t, long s) {
+        return t + s * 1000;
     }
 
     static ObjectNode obj() {
@@ -35,12 +40,14 @@ class ThingMergeTest {
     @Test
     void laterWritePerFieldWinsAndDifferentFieldsBothSurvive() {
         Change a = new Change(obj().put("name", "Rice 5kg").put("defaultPricePesewas", 9000), T0, DEV_A);
-        Change b = new Change(obj().put("defaultPricePesewas", 9500), T0.plusSeconds(60), DEV_B);
-        Change c = new Change(obj().put("name", "Rice (5 kg)"), T0.plusSeconds(30), DEV_A);
+        Change b = new Change(obj().put("defaultPricePesewas", 9500), plusSeconds(T0, 60), DEV_B);
+        Change c = new Change(obj().put("name", "Rice (5 kg)"), plusSeconds(T0, 30), DEV_A);
         State s = apply(apply(apply(State.empty(), a), b), c);
         assertEquals("Rice (5 kg)", s.fields().get("name").asText());
         assertEquals(9500, s.fields().get("defaultPricePesewas").asInt());
-        assertEquals(T0.plusSeconds(60), s.updatedAt());
+        assertEquals(plusSeconds(T0, 60), s.updatedAt());
+        assertEquals(plusSeconds(T0, 30), s.clock().get("name").get("t").asLong());
+        assertTrue(s.clock().get("name").get("t").isIntegralNumber(), "clock t is epoch ms, a number");
     }
 
     @Test
@@ -53,16 +60,16 @@ class ThingMergeTest {
 
     @Test
     void tombstoneBeatsAnOlderUpdateAndAnUpdateNeverResurrects() {
-        Change delete = new Change(obj().put("deletedAt", T0.plusSeconds(100).toString()), T0.plusSeconds(100), DEV_A);
+        Change delete = new Change(obj().put("deletedAt", plusSeconds(T0, 100)), plusSeconds(T0, 100), DEV_A);
         Change olderUndelete = new Change(obj().putNull("deletedAt").put("name", "old"), T0, DEV_B);
-        Change newerRename = new Change(obj().put("name", "new"), T0.plusSeconds(200), DEV_B);
+        Change newerRename = new Change(obj().put("name", "new"), plusSeconds(T0, 200), DEV_B);
         State s1 = apply(apply(State.empty(), delete), olderUndelete);
         State s2 = apply(apply(State.empty(), olderUndelete), delete);
         assertEquals(s1, s2);
         assertNotNull(s1.deletedAt());
         assertNotNull(apply(s1, newerRename).deletedAt());
 
-        Change newerUndelete = new Change(obj().putNull("deletedAt"), T0.plusSeconds(300), DEV_B);
+        Change newerUndelete = new Change(obj().putNull("deletedAt"), plusSeconds(T0, 300), DEV_B);
         assertNull(apply(s1, newerUndelete).deletedAt());
     }
 
@@ -85,7 +92,7 @@ class ThingMergeTest {
                                 if (rnd.nextBoolean()) {
                                     f.putNull(field);
                                 } else {
-                                    f.put(field, T0.plusSeconds(rnd.nextInt(5)).toString());
+                                    f.put(field, plusSeconds(T0, rnd.nextInt(5)));
                                 }
                             }
                             default -> f.put(field, "v" + rnd.nextInt(4));
@@ -93,7 +100,7 @@ class ThingMergeTest {
                     }
                 }
                 // few distinct times so ties (same t, same or other device) happen often
-                changes.add(new Change(f, T0.plusSeconds(rnd.nextInt(3)), devices[rnd.nextInt(devices.length)]));
+                changes.add(new Change(f, plusSeconds(T0, rnd.nextInt(3)), devices[rnd.nextInt(devices.length)]));
             }
             State inOrder = State.empty();
             for (Change c : changes) {

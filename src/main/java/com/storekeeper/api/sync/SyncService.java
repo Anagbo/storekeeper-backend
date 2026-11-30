@@ -42,11 +42,12 @@ public class SyncService {
     }
 
     public record PulledEvent(String id, String shopId, String deviceId, String actorId, String type, int v,
-            String createdAt, String receivedAt, String reversalOf, JsonNode payload, long seq) {
+            long createdAt, long receivedAt, String reversalOf, JsonNode payload, long seq) {
     }
 
+    /** Times are epoch ms; {@code deletedAt} is null unless the thing is a tombstone. */
     public record PulledThing(String id, String shopId, String kind, JsonNode data, JsonNode fieldClock,
-            String updatedAt, String deletedAt, long seq) {
+            long updatedAt, Long deletedAt, long seq) {
     }
 
     public record PullResult(List<PulledEvent> events, List<PulledThing> things, long cursor, boolean hasMore) {
@@ -96,7 +97,7 @@ public class SyncService {
                         if (owner || !OwnerOnly.EVENT_TYPES.contains(name)) {
                             events.add(new PulledEvent(rs.getString("id"), rs.getString("shop_id"),
                                     rs.getString("device_id"), rs.getString("actor_id"), name, rs.getInt("v"),
-                                    iso(rs, "created_at"), iso(rs, "received_at"), rs.getString("reversal_of"),
+                                    ms(rs, "created_at"), ms(rs, "received_at"), rs.getString("reversal_of"),
                                     mapper.readTree(rs.getString("body")), seq));
                         }
                     } else if (owner || !OwnerOnly.THING_KINDS.contains(name)) {
@@ -107,7 +108,7 @@ public class SyncService {
                             clock.remove(OwnerOnly.thingFields(name));
                         }
                         things.add(new PulledThing(rs.getString("id"), rs.getString("shop_id"), name, data, clock,
-                                iso(rs, "updated_at"), iso(rs, "deleted_at"), seq));
+                                ms(rs, "updated_at"), ms(rs, "deleted_at"), seq));
                     }
                 }
             }
@@ -117,9 +118,10 @@ public class SyncService {
         return new PullResult(events, things, cursor, hasMore);
     }
 
-    private static String iso(ResultSet rs, String column) throws SQLException {
+    /** A timestamptz column as epoch ms (the wire format), or null. */
+    private static Long ms(ResultSet rs, String column) throws SQLException {
         OffsetDateTime t = rs.getObject(column, OffsetDateTime.class);
-        return t == null ? null : t.toInstant().toString();
+        return t == null ? null : t.toInstant().toEpochMilli();
     }
 
     @Inject
@@ -301,7 +303,7 @@ public class SyncService {
                 if (deletedAt == null) {
                     fields.putNull(ThingMerge.DELETED_AT);
                 } else {
-                    fields.put(ThingMerge.DELETED_AT, deletedAt.toInstant().toString());
+                    fields.put(ThingMerge.DELETED_AT, deletedAt.toInstant().toEpochMilli());
                 }
             }
             return new ThingMerge.State(fields, fieldClock);
@@ -331,7 +333,8 @@ public class SyncService {
         }
     }
 
-    private static OffsetDateTime time(Instant t) {
-        return t == null ? null : OffsetDateTime.ofInstant(t, ZoneOffset.UTC);
+    /** Epoch ms (the wire format) for a timestamptz column; ms fit it exactly, so values round-trip. */
+    private static OffsetDateTime time(Long epochMs) {
+        return epochMs == null ? null : OffsetDateTime.ofInstant(Instant.ofEpochMilli(epochMs), ZoneOffset.UTC);
     }
 }

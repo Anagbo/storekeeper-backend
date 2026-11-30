@@ -3,13 +3,13 @@
   "shopId": "0193a8c0-0000-7000-8000-0000000000a1",
   "kind": "shop",
   "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
-  "at": "2026-11-30T06:55:00Z",
+  "at": 1796021700000,
   "changes": {
     "name": "Ama's Provisions",
     "country": "GH",
     "currency": "GHS",
     "currencyExponent": 2,
     "businessId": null,
-    "createdAt": "2026-11-30T06:55:00Z"
+    "createdAt": 1796021700000
   }
 }
