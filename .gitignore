@@ -1,0 +1,39 @@
+# Maven
+target/
+!.mvn/wrapper/maven-wrapper.jar
+pom.xml.tag
+pom.xml.releaseBackup
+pom.xml.versionsBackup
+release.properties
+
+# Java
+*.class
+*.log
+hs_err_pid*
+replay_pid*
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.classpath
+.project
+.settings/
+.factorypath
+nb-configuration.xml
+*.swp
+.DS_Store
+
+# Quarkus
+.quarkus/
+quarkus.log*
+
+# Secrets and local environment
+.env
+.env.*
+
+# Local handoff notes (never committed)
+docs/handoff/
+agent-handoff/
