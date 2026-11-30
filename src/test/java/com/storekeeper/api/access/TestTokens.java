@@ -1,5 +1,6 @@
 package com.storekeeper.api.access;
 
+import com.storekeeper.api.auth.AccessTokens;
 import io.agroal.api.AgroalDataSource;
 import io.quarkus.arc.Arc;
 import io.smallrye.jwt.build.Jwt;
@@ -12,40 +13,45 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * Signs bearer tokens for tests. In dev and test mode the smallrye-jwt extension
- * makes an in-memory key pair (signing and verifying), so no key is ever written.
+ * Bearer tokens for tests, made by the app's own signer ({@link AccessTokens}), so tests
+ * see exactly the tokens sign-in issues. In dev and test the smallrye-jwt extension makes
+ * an in-memory key pair, so no key is ever written.
  *
- * <p>A push is refused for a shop that was never registered, so these helpers also
- * make sure the named shops exist, as registration would. Use {@link #unregistered}
- * for a token whose shops are not in the database.
+ * <p>A push is refused for a shop that was never registered, so these helpers also make
+ * sure the named shops exist, as registration would. Use {@link #unregistered} for a
+ * token whose shops are not in the database, and {@link #withRawRole} for a token the
+ * signer would never make.
  */
 public final class TestTokens {
-
-    public static final String ISSUER = "storekeeper";
 
     private TestTokens() {
     }
 
     public static String owner(UUID... shopIds) {
-        return token(UUID.randomUUID(), "owner", shopIds);
+        return token(UUID.randomUUID(), Role.OWNER, shopIds);
     }
 
     public static String salesperson(UUID... shopIds) {
-        return token(UUID.randomUUID(), "salesperson", shopIds);
+        return token(UUID.randomUUID(), Role.SALESPERSON, shopIds);
     }
 
-    public static String token(UUID userId, String role, UUID... shopIds) {
+    public static String token(UUID userId, Role role, UUID... shopIds) {
         registerShops(shopIds);
         return unregistered(userId, role, shopIds);
     }
 
-    public static String unregistered(UUID userId, String role, UUID... shopIds) {
-        List<String> shops = Arrays.stream(shopIds).map(UUID::toString).toList();
-        return Jwt.issuer(ISSUER)
+    public static String unregistered(UUID userId, Role role, UUID... shopIds) {
+        return AccessTokens.signToken(userId, role, List.of(shopIds), UUID.randomUUID()).token();
+    }
+
+    /** Signed with the right key but with a role string of the caller's choosing. */
+    public static String withRawRole(UUID userId, String role, UUID... shopIds) {
+        return Jwt.issuer("storekeeper")
                 .subject(userId.toString())
                 .claim("userId", userId.toString())
                 .claim("role", role)
-                .claim("shopIds", shops)
+                .claim("shopIds", Arrays.stream(shopIds).map(UUID::toString).toList())
+                .claim("deviceId", UUID.randomUUID().toString())
                 .expiresIn(Duration.ofMinutes(15))
                 .sign();
     }

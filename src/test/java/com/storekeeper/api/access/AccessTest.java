@@ -16,12 +16,33 @@ class AccessTest {
     @Test
     void tokenForTheShopIsAccepted() {
         UUID user = UUID.randomUUID();
-        given().auth().oauth2(TestTokens.token(user, "salesperson", shopA, shopB))
+        given().auth().oauth2(TestTokens.token(user, Role.SALESPERSON, shopA, shopB))
                 .get("/test/access/" + shopA)
                 .then().statusCode(200)
                 .body("userId", equalTo(user.toString()))
                 .body("role", equalTo("salesperson"))
                 .body("shops", equalTo(2));
+    }
+
+    @Test
+    void theSignerPutsTheDeviceInTheToken() {
+        UUID user = UUID.randomUUID();
+        UUID device = UUID.randomUUID();
+        String token = com.storekeeper.api.auth.AccessTokens
+                .signToken(user, Role.OWNER, java.util.List.of(shopA), device).token();
+        given().auth().oauth2(token)
+                .get("/test/access/" + shopA)
+                .then().statusCode(200)
+                .body("role", equalTo("owner"))
+                .body("deviceId", equalTo(device.toString()));
+    }
+
+    @Test
+    void tokenWithoutDeviceIs401() {
+        String token = io.smallrye.jwt.build.Jwt.issuer("storekeeper")
+                .claim("userId", UUID.randomUUID().toString()).claim("role", "owner")
+                .claim("shopIds", java.util.List.of(shopA.toString())).sign();
+        given().auth().oauth2(token).get("/test/access/" + shopA).then().statusCode(401);
     }
 
     @Test
@@ -38,7 +59,7 @@ class AccessTest {
 
     @Test
     void unknownRoleIs401() {
-        given().auth().oauth2(TestTokens.token(UUID.randomUUID(), "admin", shopA))
+        given().auth().oauth2(TestTokens.withRawRole(UUID.randomUUID(), "admin", shopA))
                 .get("/test/access/" + shopA)
                 .then().statusCode(401);
     }

@@ -6,6 +6,7 @@ import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.greaterThan;
 
+import com.storekeeper.api.access.Role;
 import com.storekeeper.api.access.TestTokens;
 import io.quarkus.test.junit.QuarkusTest;
 import io.restassured.http.ContentType;
@@ -71,7 +72,7 @@ class SyncPushTest {
     @Test
     void pushForAnUnregisteredShopIsRejectedAndCreatesNothing() {
         UUID e = UUID.randomUUID();
-        String token = TestTokens.unregistered(UUID.randomUUID(), "owner", shop);
+        String token = TestTokens.unregistered(UUID.randomUUID(), Role.OWNER, shop);
         given().auth().oauth2(token).contentType(ContentType.JSON)
                 .body(batch(event(e, "payment", "500"), ""))
                 .post("/v1/sync/push")

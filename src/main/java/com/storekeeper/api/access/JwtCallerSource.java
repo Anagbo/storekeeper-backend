@@ -12,7 +12,11 @@ import java.util.Set;
 import java.util.UUID;
 import org.eclipse.microprofile.jwt.JsonWebToken;
 
-/** Reads the caller from the verified bearer token: claims userId, role, shopIds. */
+/**
+ * Reads the caller from the verified bearer token (signed by
+ * {@link com.storekeeper.api.auth.AccessTokens}): claims userId, role, shopIds, deviceId.
+ * A token missing any of them is 401.
+ */
 @RequestScoped
 public class JwtCallerSource implements CallerSource {
 
@@ -27,7 +31,8 @@ public class JwtCallerSource implements CallerSource {
         try {
             UUID userId = UUID.fromString(stringClaim("userId"));
             Role role = Role.fromClaim(stringClaim("role")).orElseThrow(JwtCallerSource::unauthorized);
-            return new Caller(userId, role, shopIds(jwt.getClaim("shopIds")));
+            UUID deviceId = UUID.fromString(stringClaim("deviceId"));
+            return new Caller(userId, role, shopIds(jwt.getClaim("shopIds")), deviceId);
         } catch (IllegalArgumentException | ClassCastException e) {
             throw unauthorized();
         }

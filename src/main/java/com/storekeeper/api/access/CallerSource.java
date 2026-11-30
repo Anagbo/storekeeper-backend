@@ -4,9 +4,8 @@ import jakarta.ws.rs.ForbiddenException;
 import java.util.UUID;
 
 /**
- * Where the current {@link Caller} comes from. Today a bearer JWT
- * ({@link JwtCallerSource}); real login and refresh tokens replace the implementation
- * later without touching the sync code.
+ * Where the current {@link Caller} comes from: the bearer access token
+ * ({@link JwtCallerSource}) issued by sign-in and refresh.
  */
 public interface CallerSource {
 

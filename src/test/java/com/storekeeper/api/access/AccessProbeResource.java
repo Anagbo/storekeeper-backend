@@ -23,6 +23,7 @@ public class AccessProbeResource {
     @Produces(MediaType.APPLICATION_JSON)
     public Map<String, Object> probe(@PathParam("shopId") UUID shopId) {
         Caller c = callers.requireShop(shopId);
-        return Map.of("userId", c.userId().toString(), "role", c.role().claim(), "shops", c.shopIds().size());
+        return Map.of("userId", c.userId().toString(), "role", c.role().claim(), "shops", c.shopIds().size(),
+                "deviceId", c.deviceId().toString());
     }
 }
