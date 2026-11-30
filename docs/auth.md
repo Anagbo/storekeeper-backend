@@ -18,7 +18,7 @@ errors are `{"error": "<code>"}`; times are epoch milliseconds.
 - **PIN and recovery code** are hashed with PBKDF2-HMAC-SHA256, 600,000 iterations, a salt per hash.
 - **Lockout**: 5 wrong PINs lock the user for 15 minutes; a right PIN resets the count.
   **Rate limits** (in the database): 60 attempts per IP and 10 per phone every 15 minutes,
-  on login, register, change-pin and recover. Unknown phone, wrong PIN and locked user get the
+  on login, register, change-pin, recover and new-recovery-code. Unknown phone, wrong PIN and locked user get the
   same `401 invalid_credentials`.
 - **Devices** belong to the shop, not one person: a shared till phone is normal. The first sign-in
   on a device id registers it; every user who signs in on it is linked to it (`device_user`), and
@@ -35,7 +35,8 @@ errors are `{"error": "<code>"}`; times are epoch milliseconds.
 | `POST /auth/login` | anyone | `403 pin_change_required` when the PIN is a temp PIN |
 | `POST /auth/change-pin` | anyone with the PIN | `{phone, pin, newPin, deviceId, deviceName}`; ends the user's other sessions |
 | `POST /auth/recover-owner-pin` | owner with the code | `{phone, recoveryCode, newPin, deviceId, deviceName}`; returns tokens and a new code; works while the PIN is locked |
-| `POST /auth/refresh`, `POST /auth/logout` | refresh token | logout ends that sign-in |
+| `POST /auth/new-recovery-code` | signed-in owner (bearer) | `{pin}`, same lockout and rate limits as login; returns `{recoveryCode}` once and invalidates the old code |
+| `POST /auth/refresh`, `POST /auth/logout` | refresh token | `{refreshToken, deviceId}` (`deviceId` for the grace window); logout ends that sign-in |
 | `POST /shops` | owner | adds a shop; it appears in `shopIds` at the next refresh |
 | `POST /shops/{shopId}/staff` | owner | `{name, phone, tempPin}` creates a salesperson |
 | `POST /shops/{shopId}/staff/{userId}/reset-pin` | owner | `{tempPin}`; ends the salesperson's sessions |
@@ -52,8 +53,10 @@ errors are `{"error": "<code>"}`; times are epoch milliseconds.
 2. **A 6-digit PIN has a million values.** Online guessing is held back by the lockout and the
    rate limits. Someone who copies the database could try all PINs for one user in hours, despite
    PBKDF2. Protect database backups like the data itself.
-3. **The recovery code is the only self-service way back for an owner.** It is shown once. If it
-   is lost together with every signed-in device, only support can help.
+3. **The recovery code is the only self-service way back for an owner.** It is shown once. A
+   signed-in owner can make a new one with the PIN (`new-recovery-code`). If it is lost together
+   with every signed-in device, only support can help. Every owner session response carries
+   `needsRecoveryCode`; when it is `true` the app asks the owner to make a code.
 4. **Flaky networks and token reuse.** If a refresh succeeds on the server but the answer never
    reaches the phone, the phone retries with the old token. Within the 2-minute grace window from
    the same device it gets a new token; later, or once the lost replacement was used, the whole
@@ -88,7 +91,7 @@ There is no endpoint for this on purpose. Steps, done by two people where possib
    `UPDATE app_user SET pin_hash = '<hash>', must_change_pin = true, failed_attempts = 0, locked_until = NULL WHERE id = '<id>';`
    and mark the old code used: `UPDATE recovery_code SET used_at = now() WHERE user_id = '<id>' AND used_at IS NULL;`
 6. **Tell the owner the temp PIN by voice** on the account's phone number. They sign in, must
-   choose a new PIN (`change-pin`), and should be told that a new recovery code is issued only
-   by recovery; until then they have none. (A later step can let a signed-in owner make a new
-   code.)
+   choose a new PIN (`change-pin`), and then have no recovery code: the app sees
+   `needsRecoveryCode: true` and prompts them. Finally, the owner makes a new recovery code after
+   signing in (`new-recovery-code`) and keeps it safe.
 7. Never write the temp PIN, the hash or the full phone number in the support log or a ticket.

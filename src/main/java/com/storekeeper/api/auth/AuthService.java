@@ -200,6 +200,51 @@ public class AuthService {
         }
     }
 
+    /** The phone of a signed-in user, for the per-phone rate limit; 401 if the user is gone. */
+    @Transactional
+    public String phoneOf(UUID userId) {
+        try (Connection c = dataSource.getConnection()) {
+            String phone = Sql.one(c, "SELECT phone FROM app_user WHERE id = ?", rs -> rs.getString(1), userId);
+            if (phone == null) {
+                throw AuthFailure.invalidCredentials();
+            }
+            return phone;
+        } catch (SQLException e) {
+            throw new IllegalStateException("phone lookup failed", e);
+        }
+    }
+
+    /**
+     * A signed-in owner replaces their recovery code, proving it with the current PIN
+     * (same lockout as sign-in). The old code stops working; the new one is returned once.
+     */
+    @Transactional(dontRollbackOn = AuthFailure.class)
+    public AuthApi.RecoveryCode newRecoveryCode(UUID ownerId, AuthApi.NewRecoveryCode r) {
+        String pin = pin(r.pin(), "pin");
+        Instant now = clock.now();
+        try (Connection c = dataSource.getConnection()) {
+            String phone = Sql.one(c, "SELECT phone FROM app_user WHERE id = ?", rs -> rs.getString(1), ownerId);
+            if (phone == null) {
+                throw AuthFailure.invalidCredentials();
+            }
+            User user = checkPin(c, phone, pin, now);
+            if (user.mustChangePin()) {
+                throw new AuthFailure(403, "pin_change_required");
+            }
+            if (!hasRole(c, user.id(), Role.OWNER)) {
+                throw new AuthFailure(403, "owner_only");
+            }
+            int replaced = Sql.update(c, "UPDATE recovery_code SET used_at = ? WHERE user_id = ? AND used_at IS NULL",
+                    now, user.id());
+            String code = newRecoveryCode(c, user.id(), now);
+            LOG.infof("owner %s made a new recovery code (%s)", user.id(),
+                    replaced == 0 ? "had none" : "old code invalidated");
+            return new AuthApi.RecoveryCode(code);
+        } catch (SQLException e) {
+            throw new IllegalStateException("new recovery code failed", e);
+        }
+    }
+
     // ---------------------------------------------------------------- refresh tokens
 
     record StoredToken(UUID id, UUID userId, UUID deviceId, UUID familyId, Instant expiresAt,
@@ -348,9 +393,12 @@ public class AuthService {
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                 tokenId, userId, deviceId, family, SecretHash.tokenHash(raw), now, expires, absolute);
         AccessTokens.Signed jwt = accessTokens.sign(userId, access.role(), access.shopIds(), deviceId);
+        Boolean needsCode = access.role() != Role.OWNER ? null
+                : recoveryCode == null && Sql.one(c, "SELECT 1 FROM recovery_code WHERE user_id = ? AND used_at IS NULL",
+                        rs -> 1, userId) == null;
         return new Session(jwt.token(), jwt.expiresAt().toEpochMilli(), raw, expires.toEpochMilli(),
                 userId.toString(), access.role().claim(), access.shopIds().stream().map(UUID::toString).toList(),
-                deviceId.toString(), recoveryCode);
+                deviceId.toString(), recoveryCode, needsCode);
     }
 
     // ---------------------------------------------------------------- shops, staff, devices

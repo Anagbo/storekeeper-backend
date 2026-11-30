@@ -1,6 +1,9 @@
 package com.storekeeper.api.auth;
 
+import com.storekeeper.api.access.Caller;
+import com.storekeeper.api.access.CallerSource;
 import com.storekeeper.api.auth.AuthApi.Session;
+import io.quarkus.security.Authenticated;
 import io.vertx.core.http.HttpServerRequest;
 import io.vertx.core.net.SocketAddress;
 import jakarta.inject.Inject;
@@ -13,8 +16,8 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 
 /**
- * Sign-in endpoints. None needs a bearer token: each proves itself with a PIN,
- * a recovery code or a refresh token. Errors are {@code {"error": code}}.
+ * Sign-in endpoints. All but {@code new-recovery-code} work without a bearer token: each
+ * proves itself with a PIN, a recovery code or a refresh token. Errors are {@code {"error": code}}.
  */
 @Path("/v1/auth")
 @Consumes(MediaType.APPLICATION_JSON)
@@ -26,6 +29,9 @@ public class AuthResource {
 
     @Inject
     RateLimiter limits;
+
+    @Inject
+    CallerSource callers;
 
     @Context
     HttpServerRequest request;
@@ -56,6 +62,17 @@ public class AuthResource {
     public Session recoverOwnerPin(AuthApi.RecoverOwnerPin body) {
         limits.attempt(ip(), required(body).phone());
         return auth.recoverOwnerPin(body);
+    }
+
+    /** A signed-in owner makes a new recovery code; body {@code {pin}}. The old code stops working. */
+    @POST
+    @Path("/new-recovery-code")
+    @Authenticated
+    public AuthApi.RecoveryCode newRecoveryCode(AuthApi.NewRecoveryCode body) {
+        Caller owner = callers.requireOwner();
+        AuthApi.NewRecoveryCode r = required(body);
+        limits.attempt(ip(), auth.phoneOf(owner.userId()));
+        return auth.newRecoveryCode(owner.userId(), r);
     }
 
     private String ip() {
