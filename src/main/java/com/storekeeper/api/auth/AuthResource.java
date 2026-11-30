@@ -1,7 +1,10 @@
 package com.storekeeper.api.auth;
 
 import com.storekeeper.api.auth.AuthApi.Session;
+import io.vertx.core.http.HttpServerRequest;
+import io.vertx.core.net.SocketAddress;
 import jakarta.inject.Inject;
+import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
@@ -21,28 +24,43 @@ public class AuthResource {
     @Inject
     AuthService auth;
 
+    @Inject
+    RateLimiter limits;
+
+    @Context
+    HttpServerRequest request;
+
     @POST
     @Path("/register-shop")
     public Response registerShop(AuthApi.RegisterShop body) {
-        return Response.status(201).entity(auth.registerShop(required(body))).build();
+        limits.attempt(ip(), required(body).phone());
+        return Response.status(201).entity(auth.registerShop(body)).build();
     }
 
     @POST
     @Path("/login")
     public Session login(AuthApi.Login body) {
-        return auth.login(required(body));
+        limits.attempt(ip(), required(body).phone());
+        return auth.login(body);
     }
 
     @POST
     @Path("/change-pin")
     public Session changePin(AuthApi.ChangePin body) {
-        return auth.changePin(required(body));
+        limits.attempt(ip(), required(body).phone());
+        return auth.changePin(body);
     }
 
     @POST
     @Path("/recover-owner-pin")
     public Session recoverOwnerPin(AuthApi.RecoverOwnerPin body) {
-        return auth.recoverOwnerPin(required(body));
+        limits.attempt(ip(), required(body).phone());
+        return auth.recoverOwnerPin(body);
+    }
+
+    private String ip() {
+        SocketAddress a = request == null ? null : request.remoteAddress();
+        return a == null ? null : a.hostAddress();
     }
 
     @POST

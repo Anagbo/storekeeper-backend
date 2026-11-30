@@ -30,6 +30,8 @@ public class AuthService {
     private static final Pattern PIN = Pattern.compile("[0-9]{6}");
     private static final Pattern COUNTRY = Pattern.compile("[A-Z]{2}");
     private static final int MAX_TEXT = 100;
+    static final int MAX_FAILED = 5;
+    static final Duration LOCK = Duration.ofMinutes(15);
 
     /** How long a refresh token family lives: idle (sliding) and absolute. */
     public record Lifetime(Duration idle, Duration absolute) {
@@ -444,16 +446,36 @@ public class AuthService {
                 phone);
     }
 
-    /** Not disabled. (Lockout is checked here too.) */
-    boolean usable(User user, Instant now) {
-        return user.disabledAt() == null;
+    /** Not disabled and not locked. */
+    private static boolean usable(User user, Instant now) {
+        return user.disabledAt() == null && (user.lockedUntil() == null || !now.isBefore(user.lockedUntil()));
     }
 
-    void failed(Connection c, User user, Instant now) throws SQLException {
-        LOG.infof("failed sign-in for user %s", user.id());
+    /**
+     * Counts a wrong PIN or code. The {@value #MAX_FAILED}th locks the user for
+     * {@link #LOCK} and starts the count again; attempts while locked do not count
+     * (so they cannot stretch the lock).
+     */
+    private static void failed(Connection c, User user, Instant now) throws SQLException {
+        if (user.lockedUntil() != null && now.isBefore(user.lockedUntil())) {
+            return;
+        }
+        Integer locked = Sql.one(c, """
+                UPDATE app_user SET
+                  locked_until = CASE WHEN failed_attempts + 1 >= ? THEN ? ELSE NULL END,
+                  failed_attempts = CASE WHEN failed_attempts + 1 >= ? THEN 0 ELSE failed_attempts + 1 END
+                WHERE id = ?
+                RETURNING CASE WHEN locked_until IS NULL THEN 0 ELSE 1 END""",
+                rs -> rs.getInt(1), MAX_FAILED, now.plus(LOCK), MAX_FAILED, user.id());
+        if (locked != null && locked == 1) {
+            LOG.warnf("user %s locked for %s after %d wrong attempts", user.id(), LOCK, MAX_FAILED);
+        } else {
+            LOG.infof("failed sign-in for user %s", user.id());
+        }
     }
 
-    void succeeded(Connection c, User user) throws SQLException {
+    private static void succeeded(Connection c, User user) throws SQLException {
+        Sql.update(c, "UPDATE app_user SET failed_attempts = 0, locked_until = NULL WHERE id = ?", user.id());
     }
 
     private Access access(Connection c, UUID userId) throws SQLException {
