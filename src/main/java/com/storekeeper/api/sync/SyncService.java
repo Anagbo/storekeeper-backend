@@ -200,6 +200,7 @@ public class SyncService {
 
     /** Returns null when accepted (new or identical), else the rejection reason. */
     private String applyEvent(Connection c, Event e) throws SQLException {
+        countStripped(e.type(), DeviceOnly.strip(e.payload()));
         try (PreparedStatement ps = c.prepareStatement("""
                 INSERT INTO event (id, shop_id, device_id, actor_id, type, v, payload, created_at, reversal_of, seq)
                 VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?::uuid, nextval('sync_seq'))
@@ -307,7 +308,15 @@ public class SyncService {
                 metrics.counter("sync.push.cache.stripped", "kind", t.kind(), "field", field).increment();
             }
         }
+        countStripped(t.kind(), DeviceOnly.strip(changes));
         return changes;
+    }
+
+    /** Counts device-only fields removed from a record of {@code kind} (thing kind or event type). */
+    private void countStripped(String kind, List<String> tags) {
+        for (String tag : tags) {
+            metrics.counter("sync.push.cache.stripped", "kind", kind, "field", tag).increment();
+        }
     }
 
     private ThingMerge.State load(String data, String clock, OffsetDateTime deletedAt) {

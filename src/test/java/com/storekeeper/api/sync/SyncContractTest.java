@@ -475,6 +475,35 @@ class SyncContractTest {
     }
 
     @Test
+    void deviceOnlyFieldsAreStrippedAndCounted() {
+        ObjectNode customer = Fixtures.record("things/customer.json", shop);
+        ObjectNode changes = (ObjectNode) customer.get("changes");
+        changes.put("ghanaCardNumber", "GHA-123456789-0");
+        changes.putObject("idCard").put("Ghana_Card_No", "GHA-123456789-0").put("kind", "national");
+        ObjectNode reminder = Fixtures.record("events/reminder.json", shop);
+        ObjectNode payload = (ObjectNode) reminder.get("payload");
+        payload.put("ghanacard", "GHA-123456789-0");
+        payload.putArray("signatureStrokes").addObject().put("x", 1);
+
+        ensureInMemoryRegistry();
+        double cardBefore = stripped("customer", DeviceOnly.GHANA_CARD);
+        double eventCardBefore = stripped("reminder", DeviceOnly.GHANA_CARD);
+        double strokesBefore = stripped("reminder", DeviceOnly.STROKES);
+        JsonNode res = push(Fixtures.batch(shop, deviceA, List.of(reminder), List.of(customer)));
+        assertEquals(List.of(reminder.get("id").asText(), customer.get("id").asText()), ids(res.get("acceptedIds")));
+        assertEquals(cardBefore + 2, stripped("customer", DeviceOnly.GHANA_CARD));
+        assertEquals(eventCardBefore + 1, stripped("reminder", DeviceOnly.GHANA_CARD));
+        assertEquals(strokesBefore + 1, stripped("reminder", DeviceOnly.STROKES));
+
+        JsonNode pulled = pullAll(owner);
+        assertEquals(Fixtures.load("events/reminder.json").get("payload"), pulled.get("events").get(0).get("payload"));
+        JsonNode got = thing(pulled, customer.get("id").asText());
+        assertFalse(got.get("data").has("ghanaCardNumber"));
+        assertFalse(got.get("fieldClock").has("ghanaCardNumber"));
+        assertEquals(Fixtures.JSON.createObjectNode().put("kind", "national"), got.get("data").get("idCard"));
+    }
+
+    @Test
     void aClockAWeekAheadIsRejected() {
         long weekAhead = Instant.now().plus(7, ChronoUnit.DAYS).toEpochMilli();
         ObjectNode event = Fixtures.record("events/payment.json", shop);

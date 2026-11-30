@@ -23,6 +23,7 @@ ones before pushing.
 ## Rules
 - Money is integer minor units (pesewas). Every field whose name ends in `Pesewas` or `_pesewas`, plus `total_amount` and `installmentAmount`, must be an integer or null, at any depth, including in every line inside `items_json`. Otherwise the record is rejected (`non_integer_money`). An `items_json` that is not a string holding a JSON array of objects is `invalid`.
 - Times (`createdAt`, `updatedAt`, `deletedAt`, a debt's `planStartedAt`, a thing change's `at`, field-clock `t`, pulled `receivedAt`) are epoch milliseconds in device time, as JSON integers (`1796025600000`). An ISO string, a decimal or a value before 2020 (seconds sent by mistake) is `invalid`. Not more than one day (86 400 000 ms) ahead of the server, else `future_time`.
+- **Device-only data is never expected.** The customer's Ghana Card number and the drawn signature strokes stay on the device and are not part of any record. If a record arrives carrying a field named like them (a name containing `ghanaCard` or `stroke`, any case or separator, at any depth), the server strips it, counts it in `sync.push.cache.stripped` (field tag `ghanaCardNumber` or `signatureStrokes`) and keeps the record. A `signature` event with strokes is the exception: it is `invalid` (see below).
 - Ids are UUIDs (v7) made on the device. JSON is camelCase except the names in decision 2.
 
 ## Push: `POST /v1/sync/push` (bearer token)
