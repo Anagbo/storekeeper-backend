@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.quarkus.test.junit.QuarkusTest;
 import io.restassured.http.ContentType;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -51,8 +52,11 @@ class LogSafetyTest {
         }
     };
 
+    MovableClock clock;
+
     @BeforeEach
     void listen() {
+        clock = MovableClock.install();
         capture.setLevel(Level.ALL);
         Logger.getLogger("").addHandler(capture);
     }
@@ -95,6 +99,29 @@ class LogSafetyTest {
             secrets.add(r2);
         }
 
+        // Grace window: the reply to a refresh is lost and the old token comes back from the same device.
+        UUID ownerDevice = UUID.randomUUID();
+        Map<String, Object> os = client.login(o.phone, "564738", ownerDevice).statusCode(200)
+                .extract().jsonPath().getMap("");
+        String or1 = (String) os.get("refreshToken");
+        String lost = client.refresh(or1, ownerDevice).statusCode(200).extract().path("refreshToken");
+        String or3 = client.refresh(or1, ownerDevice).statusCode(200).extract().path("refreshToken");
+        secrets.addAll(List.of(or1, lost, or3, (String) os.get("accessToken")));
+
+        // New recovery code: a wrong PIN, then the right one. A new rate-limit window first,
+        // since the steps above used up most of this phone's attempts.
+        clock.advance(Duration.ofMinutes(16));
+        String ownerAccess = (String) os.get("accessToken");
+        given().header("X-Forwarded-For", client.ip).auth().oauth2(ownerAccess).contentType(ContentType.JSON)
+                .body(Map.of("pin", "102938")).post("/v1/auth/new-recovery-code").then().statusCode(401);
+        String made = given().header("X-Forwarded-For", client.ip).auth().oauth2(ownerAccess)
+                .contentType(ContentType.JSON).body(Map.of("pin", "564738"))
+                .post("/v1/auth/new-recovery-code").then().statusCode(200).extract().path("recoveryCode");
+        secrets.addAll(List.of("102938", made, made.replace("-", "")));
+
+        assertTrue(lines.stream().anyMatch(l -> l.contains("refresh grace used")), "expected the grace warning");
+        assertTrue(lines.stream().anyMatch(l -> l.contains("made a new recovery code")),
+                "expected the new-code line in the log");
         assertTrue(lines.stream().anyMatch(l -> l.contains("reused")), "expected the reuse warning in the log");
         assertTrue(lines.stream().anyMatch(l -> l.contains("locked")), "expected the lock warning in the log");
         for (String line : List.copyOf(lines)) {
