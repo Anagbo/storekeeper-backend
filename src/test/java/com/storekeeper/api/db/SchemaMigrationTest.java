@@ -69,7 +69,7 @@ class SchemaMigrationTest {
 
     @Test
     void shopIdColumnsReferenceShop() throws SQLException {
-        for (String table : List.of("app_user", "device", "event", "thing")) {
+        for (String table : List.of("membership", "device", "event", "thing")) {
             List<String> fks = list("""
                     SELECT ccu.table_name
                     FROM information_schema.table_constraints tc
@@ -98,6 +98,28 @@ class SchemaMigrationTest {
                 JOIN information_schema.key_column_usage kcu ON tc.constraint_name = kcu.constraint_name
                 WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_name = 'event' AND kcu.column_name = ?""",
                 "device_id").isEmpty(), "event.device_id should have no foreign key");
+    }
+
+    @Test
+    void v3AddsSignInTables() throws SQLException {
+        for (String table : List.of("membership", "refresh_token", "recovery_code")) {
+            assertTrue(exists("""
+                    SELECT 1 FROM information_schema.tables
+                    WHERE table_schema = 'public' AND table_name = ?""", table), "missing table " + table);
+        }
+        String column = """
+                SELECT is_nullable || ' ' || data_type FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name || '.' || column_name = ?""";
+        assertTrue(list(column, "app_user.shop_id").isEmpty(), "app_user.shop_id is replaced by membership");
+        assertEquals("NO integer", single(column, "app_user.failed_attempts"));
+        assertEquals("YES timestamp with time zone", single(column, "app_user.locked_until"));
+        assertEquals("YES uuid", single(column, "device.shop_id"));
+        assertEquals("NO uuid", single(column, "device.user_id"));
+        assertEquals("NO timestamp with time zone", single(column, "refresh_token.absolute_expires_at"));
+        assertTrue(exists("""
+                SELECT 1 FROM information_schema.table_constraints
+                WHERE table_name = 'app_user' AND constraint_type = 'UNIQUE' AND constraint_name = ?""",
+                "app_user_phone_key"));
     }
 
     private boolean exists(String sql, String param) throws SQLException {
