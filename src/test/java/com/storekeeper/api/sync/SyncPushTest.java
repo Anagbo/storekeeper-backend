@@ -77,6 +77,35 @@ class SyncPushTest {
     }
 
     @Test
+    void pullPagesInSeqOrderWithHasMore() {
+        String token = TestTokens.owner(shop);
+        UUID e1 = UUID.randomUUID();
+        UUID e2 = UUID.randomUUID();
+        UUID e3 = UUID.randomUUID();
+        given().auth().oauth2(token).contentType(ContentType.JSON)
+                .body(batch(event(e1, "payment", "1") + "," + event(e2, "payment", "2") + ","
+                        + event(e3, "payment", "3"), ""))
+                .post("/v1/sync/push").then().statusCode(200);
+        int cursor = given().auth().oauth2(token).queryParam("shopId", shop.toString()).queryParam("limit", 2)
+                .get("/v1/sync/pull")
+                .then().statusCode(200)
+                .body("events.id", contains(e1.toString(), e2.toString()))
+                .body("hasMore", equalTo(true))
+                .extract().path("cursor");
+        given().auth().oauth2(token).queryParam("shopId", shop.toString()).queryParam("since", cursor)
+                .get("/v1/sync/pull")
+                .then().statusCode(200)
+                .body("events.id", contains(e3.toString()))
+                .body("hasMore", equalTo(false));
+    }
+
+    @Test
+    void pullForAShopNotInTokenIs403() {
+        given().auth().oauth2(TestTokens.owner(shop)).queryParam("shopId", UUID.randomUUID().toString())
+                .get("/v1/sync/pull").then().statusCode(403);
+    }
+
+    @Test
     void repeatedEventIsAcceptedAgainWithoutChange() {
         UUID e = UUID.randomUUID();
         String body = batch(event(e, "payment", "700"), "");

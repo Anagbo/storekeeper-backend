@@ -12,9 +12,12 @@ import io.quarkus.security.Authenticated;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.DefaultValue;
+import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
@@ -31,6 +34,7 @@ public class SyncResource {
 
     public static final int MAX_RECORDS = 200;
     public static final int MAX_BYTES = 256 * 1024;
+    public static final int MAX_PULL = 500;
 
     @Inject
     CallerSource callers;
@@ -77,6 +81,26 @@ public class SyncResource {
             checkedThings.add(PushRecords.thing(t, shopId, caller, now));
         }
         return Response.ok(sync.push(shopId, checkedEvents, checkedThings)).build();
+    }
+
+    /** Records of one shop after {@code since}, in seq order. One cursor per shop. */
+    @GET
+    @Path("/pull")
+    @Produces(MediaType.APPLICATION_JSON)
+    public SyncService.PullResult pull(@QueryParam("shopId") String shopId,
+            @QueryParam("since") @DefaultValue("0") long since,
+            @QueryParam("limit") @DefaultValue("500") int limit) {
+        UUID shop;
+        try {
+            shop = UUID.fromString(shopId == null ? "" : shopId);
+        } catch (IllegalArgumentException e) {
+            throw new BadRequestException("shopId must be a UUID");
+        }
+        if (since < 0 || limit < 1) {
+            throw new BadRequestException("since must be >= 0 and limit >= 1");
+        }
+        Caller caller = callers.requireShop(shop);
+        return sync.pull(shop, since, Math.min(limit, MAX_PULL), caller.isOwner());
     }
 
     private static Response tooLarge() {

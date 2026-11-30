@@ -1,6 +1,7 @@
 package com.storekeeper.api.sync;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.storekeeper.api.sync.PushRecords.Checked;
@@ -38,6 +39,87 @@ public class SyncService {
     }
 
     public record PushResult(List<String> acceptedIds, List<Rejection> rejected, long cursor) {
+    }
+
+    public record PulledEvent(String id, String shopId, String deviceId, String actorId, String type, int v,
+            String createdAt, String receivedAt, String reversalOf, JsonNode payload, long seq) {
+    }
+
+    public record PulledThing(String id, String shopId, String kind, JsonNode data, JsonNode fieldClock,
+            String updatedAt, String deletedAt, long seq) {
+    }
+
+    public record PullResult(List<PulledEvent> events, List<PulledThing> things, long cursor, boolean hasMore) {
+    }
+
+    /**
+     * Records of one shop with {@code seq > since}, in seq order, tombstones included.
+     * One statement, so events and things come from one snapshot and the cursor
+     * never passes a record that was not returned.
+     */
+    @Transactional
+    public PullResult pull(UUID shopId, long since, int limit, boolean owner) {
+        List<PulledEvent> events = new ArrayList<>();
+        List<PulledThing> things = new ArrayList<>();
+        long cursor = since;
+        int rows = 0;
+        boolean hasMore = false;
+        try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement("""
+                SELECT * FROM (
+                  (SELECT 'e' AS rec, seq, id, shop_id, device_id, actor_id, type AS name, v,
+                          payload AS body, NULL::jsonb AS field_clock, created_at, received_at, reversal_of,
+                          NULL::timestamptz AS updated_at, NULL::timestamptz AS deleted_at
+                   FROM event WHERE shop_id = ? AND seq > ? ORDER BY seq LIMIT ?)
+                  UNION ALL
+                  (SELECT 't', seq, id, shop_id, NULL, NULL, kind, NULL,
+                          data, field_clock, NULL, NULL, NULL, updated_at, deleted_at
+                   FROM thing WHERE shop_id = ? AND seq > ? ORDER BY seq LIMIT ?)
+                ) r ORDER BY seq LIMIT ?""")) {
+            ps.setObject(1, shopId);
+            ps.setLong(2, since);
+            ps.setInt(3, limit + 1);
+            ps.setObject(4, shopId);
+            ps.setLong(5, since);
+            ps.setInt(6, limit + 1);
+            ps.setInt(7, limit + 1);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    if (rows == limit) {
+                        hasMore = true;
+                        break;
+                    }
+                    rows++;
+                    long seq = rs.getLong("seq");
+                    cursor = seq;
+                    String name = rs.getString("name");
+                    if (rs.getString("rec").equals("e")) {
+                        if (owner || !OwnerOnly.EVENT_TYPES.contains(name)) {
+                            events.add(new PulledEvent(rs.getString("id"), rs.getString("shop_id"),
+                                    rs.getString("device_id"), rs.getString("actor_id"), name, rs.getInt("v"),
+                                    iso(rs, "created_at"), iso(rs, "received_at"), rs.getString("reversal_of"),
+                                    mapper.readTree(rs.getString("body")), seq));
+                        }
+                    } else if (owner || !OwnerOnly.THING_KINDS.contains(name)) {
+                        ObjectNode data = (ObjectNode) mapper.readTree(rs.getString("body"));
+                        ObjectNode clock = (ObjectNode) mapper.readTree(rs.getString("field_clock"));
+                        if (!owner) {
+                            data.remove(OwnerOnly.thingFields(name));
+                            clock.remove(OwnerOnly.thingFields(name));
+                        }
+                        things.add(new PulledThing(rs.getString("id"), rs.getString("shop_id"), name, data, clock,
+                                iso(rs, "updated_at"), iso(rs, "deleted_at"), seq));
+                    }
+                }
+            }
+        } catch (SQLException | JsonProcessingException e) {
+            throw new IllegalStateException("pull failed", e);
+        }
+        return new PullResult(events, things, cursor, hasMore);
+    }
+
+    private static String iso(ResultSet rs, String column) throws SQLException {
+        OffsetDateTime t = rs.getObject(column, OffsetDateTime.class);
+        return t == null ? null : t.toInstant().toString();
     }
 
     @Inject
