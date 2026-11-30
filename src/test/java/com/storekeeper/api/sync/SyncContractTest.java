@@ -384,10 +384,12 @@ class SyncContractTest {
             ((ObjectNode) t).put("shopId", shop.toString());
         }
         ensureInMemoryRegistry();
-        double before = stripped("customer", "totalDebtPesewas");
+        java.util.Map<String, Double> before = new java.util.HashMap<>();
+        CacheFields.BY_KIND.forEach((kind, fields) -> fields.forEach(f -> before.put(kind + "." + f, stripped(kind, f))));
         JsonNode res = push(batch);
         assertEquals(3, res.get("acceptedIds").size(), res.toString());
-        assertEquals(before + 1, stripped("customer", "totalDebtPesewas"));
+        CacheFields.BY_KIND.forEach((kind, fields) -> fields.forEach(f ->
+                assertEquals(before.get(kind + "." + f) + 1, stripped(kind, f), "stripped and counted: " + kind + "." + f)));
 
         JsonNode pulled = pullAll(owner);
         for (String[] r : renames) {
@@ -396,6 +398,15 @@ class SyncContractTest {
             expectedData.get(r[0]).fieldNames().forEachRemaining(f -> assertTrue(got.get("fieldClock").has(f)));
             assertEquals(expectedData.get(r[0]).size(), got.get("fieldClock").size(), "no clock for cache fields");
         }
+    }
+
+    @Test
+    void cacheFieldListMatchesTheContract() {
+        assertEquals(Set.of("totalDebtPesewas"), CacheFields.forKind("customer"));
+        assertEquals(Set.of("amountPesewas", "status", "installmentsRemaining", "totalInstallments",
+                "installmentPaymentCarryPesewas", "nextDueDate", "total_owed"), CacheFields.forKind("debt"));
+        assertEquals(Set.of("onHandMilli"), CacheFields.forKind("product"));
+        assertTrue(CacheFields.forKind("supplier").isEmpty());
     }
 
     @Test
