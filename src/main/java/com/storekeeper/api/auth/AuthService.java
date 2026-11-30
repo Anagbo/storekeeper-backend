@@ -176,7 +176,9 @@ public class AuthService {
             String stored = Sql.one(c, "SELECT code_hash FROM recovery_code WHERE user_id = ? AND used_at IS NULL",
                     rs -> rs.getString(1), user.id());
             boolean ok = stored != null && !code.isEmpty() ? SecretHash.matches(code, stored) : SecretHash.burn(code);
-            if (!usable(user, now) || !ok) {
+            // A PIN lockout does not block recovery: an owner who forgot the PIN usually
+            // locks it first. The code has about 59 bits and the rate limits still apply.
+            if (user.disabledAt() != null || !ok) {
                 failed(c, user, now);
                 throw AuthFailure.invalidCredentials();
             }

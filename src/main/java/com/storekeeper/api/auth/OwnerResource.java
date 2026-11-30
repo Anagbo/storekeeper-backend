@@ -69,6 +69,7 @@ public class OwnerResource {
 
     @POST
     @Path("/devices/{id}/revoke")
+    @Consumes(MediaType.WILDCARD) // no body
     public Response revoke(@PathParam("id") String id) {
         Caller owner = callers.requireOwner();
         auth.revokeDevice(owner.userId(), AuthService.uuid(id, "deviceId"));

@@ -1,0 +1,77 @@
+# Sign-in: how it works, known risks, and support steps
+
+Decided by the owner on 30 Nov 2026. Code: `com.storekeeper.api.auth`. Endpoints are under `/v1`;
+errors are `{"error": "<code>"}`; times are epoch milliseconds.
+
+## In short
+
+- **Phone number plus a 6-digit PIN.** No SMS. The phone number is an identifier only.
+- **Access token** (JWT, 15 minutes): claims `userId`, `role` (`owner` or `salesperson`), `shopIds`, `deviceId`.
+- **Refresh token**: opaque, random (256 bits), stored as a SHA-256 hash, rotated on every use.
+  Owner: 30 days idle, 180 days absolute. Salesperson: 14 days idle, 90 days absolute.
+  Reusing a rotated token revokes every token of that sign-in (its family).
+  Every sign-in and refresh reads the memberships again, so `role` and `shopIds` are current.
+- **PIN and recovery code** are hashed with PBKDF2-HMAC-SHA256, 600,000 iterations, a salt per hash.
+- **Lockout**: 5 wrong PINs lock the user for 15 minutes; a right PIN resets the count.
+  **Rate limits** (in the database): 60 attempts per IP and 10 per phone every 15 minutes,
+  on login, register, change-pin and recover. Unknown phone, wrong PIN and locked user get the
+  same `401 invalid_credentials`.
+- **Devices**: the first sign-in on a device id registers it to that user. The owner lists and
+  revokes devices of their shops. A revoked device cannot refresh (at once) and its access token
+  ends within 15 minutes; it cannot sign in again under the same device id.
+- **Shops** are made on the device (UUID v7). A push for a shop that was never registered is
+  refused with `404 shop_not_registered`.
+
+| Endpoint | Who | Notes |
+|---|---|---|
+| `POST /auth/register-shop` | anyone | creates user, shop, owner membership, device; returns tokens and the recovery code (`409 registration_failed` if the phone or shop exists) |
+| `POST /auth/login` | anyone | `403 pin_change_required` when the PIN is a temp PIN |
+| `POST /auth/change-pin` | anyone with the PIN | `{phone, pin, newPin, deviceId, deviceName}`; ends the user's other sessions |
+| `POST /auth/recover-owner-pin` | owner with the code | `{phone, recoveryCode, newPin, deviceId, deviceName}`; returns tokens and a new code; works while the PIN is locked |
+| `POST /auth/refresh`, `POST /auth/logout` | refresh token | logout ends that sign-in |
+| `POST /shops` | owner | adds a shop; it appears in `shopIds` at the next refresh |
+| `POST /shops/{shopId}/staff` | owner | `{name, phone, tempPin}` creates a salesperson |
+| `POST /shops/{shopId}/staff/{userId}/reset-pin` | owner | `{tempPin}`; ends the salesperson's sessions |
+| `GET /devices`, `POST /devices/{id}/revoke` | owner | the owner's devices and those of their shops' staff |
+
+## Risks for the pilot
+
+1. **Phone numbers are not verified.** Anyone can register any number that is not taken yet.
+   - Someone could register a merchant's number before the merchant does; the merchant then
+     gets `registration_failed` and needs support (below).
+   - `registration_failed` and `phone_in_use` tell the caller a number is already registered
+     (the login error does not). Rate limits slow down anyone trying many numbers.
+   - Fix later, when there is revenue: SMS or WhatsApp verification, or a call from support.
+2. **A 6-digit PIN has a million values.** Online guessing is held back by the lockout and the
+   rate limits. Someone who copies the database could try all PINs for one user in hours, despite
+   PBKDF2. Protect database backups like the data itself.
+3. **The recovery code is the only self-service way back for an owner.** It is shown once. If it
+   is lost together with every signed-in device, only support can help.
+4. **Flaky networks and token reuse.** If a refresh succeeds on the server but the answer never
+   reaches the phone, the next refresh reuses the old token and ends the whole sign-in. The shop
+   keeps selling offline; the owner types the PIN again. Watch the "refresh token reused" warning
+   count in the logs during the pilot; a short grace period can be added if it is common.
+5. **Behind a proxy**, set `HTTP_PROXY_FORWARDING=true`, or all clients share one IP limit.
+
+## Support: owner lost the recovery code and every signed-in device
+
+There is no endpoint for this on purpose. Steps, done by two people where possible:
+
+1. **Verify the person.** Call the phone number on the account from our own phone (do not call
+   back a number they give). Ask for details only the owner knows: shop name and town, roughly when
+   they registered, a recent sale amount or customer name that is on the server. Ask for a photo
+   of an ID that matches the account name. If anything does not match, stop.
+2. **Record the request** (date, who checked, what was checked) in the support log.
+3. **Find the user**: `SELECT id, name, created_at, locked_until FROM app_user WHERE phone = '<number>';`
+4. **Revoke what is left**, in one transaction:
+   `UPDATE device SET revoked_at = now() WHERE user_id = '<id>' AND revoked_at IS NULL;`
+   `UPDATE refresh_token SET revoked_at = now() WHERE user_id = '<id>' AND revoked_at IS NULL;`
+5. **Set a temp PIN**: generate the hash with the app's `SecretHash.hash("<6 digits>")` (from a
+   one-off `jshell` with the app jar on the classpath), then
+   `UPDATE app_user SET pin_hash = '<hash>', must_change_pin = true, failed_attempts = 0, locked_until = NULL WHERE id = '<id>';`
+   and mark the old code used: `UPDATE recovery_code SET used_at = now() WHERE user_id = '<id>' AND used_at IS NULL;`
+6. **Tell the owner the temp PIN by voice** on the account's phone number. They sign in, must
+   choose a new PIN (`change-pin`), and should be told that a new recovery code is issued only
+   by recovery; until then they have none. (A later step can let a signed-in owner make a new
+   code.)
+7. Never write the temp PIN, the hash or the full phone number in the support log or a ticket.
