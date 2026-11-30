@@ -8,9 +8,9 @@
   "createdAt": 1796025630000,
   "reversalOf": null,
   "payload": {
-    "transactionId": "0193a8c0-0000-7000-8000-000000000101",
+    "targetType": "transaction",
+    "targetId": "0193a8c0-0000-7000-8000-000000000101",
     "method": "drawn",
-    "source": "device",
-    "confirmedAt": 1796025630000
+    "source": "device"
   }
 }

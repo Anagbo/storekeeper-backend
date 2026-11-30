@@ -33,6 +33,8 @@ At most 200 records and 256 KB (after gzip) per batch, otherwise 413. A `shopId`
 
 Event: `{ id, shopId, deviceId, actorId, type, v, createdAt, reversalOf, payload: {...} }`. Immutable. A repeat with identical content is accepted. Different content under an existing id is rejected (`conflict`).
 
+A `signature` payload is `{ targetType, targetId, method, source }`: `targetType` is `transaction` or `debt` and `targetId` is that record's id. It never holds the drawn strokes or any image; a payload with a field named like them (`strokes`, `image…`, `…png`, `…svg`, `dataUrl`, at any depth) or a `data:` URL value is `invalid`. See `events/signature.json`.
+
 Thing change: `{ id, shopId, kind, deviceId, at, changes: { field: value } }`. Merged field by field: the later `(at, deviceId)` wins, and an exact tie goes to the larger JSON value text. `deletedAt` is a field like any other, so a tombstone beats older updates, and only a newer explicit `deletedAt: null` restores a record. `updatedAt` is worked out by the server (the latest `at` over all fields). A debt's plan-start fields (`planStartDueDate`, `planStartCarryPesewas`, `planStartedAt`, `planStartAfterId`) are ordinary fields, merged one by one like the rest. Cache fields are stripped (and counted in a metric), not rejected: customer `totalDebtPesewas`; debt `amountPesewas`, `status`, `installmentsRemaining`, `totalInstallments`, `installmentPaymentCarryPesewas`, `nextDueDate`, `isInstallmentPlan` (and the old `total_owed`); product `onHandMilli`.
 
 Response:

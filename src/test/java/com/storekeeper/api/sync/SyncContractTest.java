@@ -621,6 +621,35 @@ class SyncContractTest {
         }
     }
 
+    ObjectNode signature(java.util.function.Consumer<ObjectNode> change) {
+        ObjectNode s = Fixtures.record("events/signature.json", shop);
+        change.accept((ObjectNode) s.get("payload"));
+        return s;
+    }
+
+    @Test
+    void signatureNamesItsTargetAndNeverCarriesTheDrawing() {
+        ObjectNode onSale = signature(p -> { });
+        ObjectNode onDebt = signature(p -> p.put("targetType", "debt").put("targetId", UUID.randomUUID().toString()));
+        List<ObjectNode> bad = List.of(
+                signature(p -> p.remove("targetType")),
+                signature(p -> p.put("targetType", "customer")),
+                signature(p -> p.put("targetId", "not-a-uuid")),
+                signature(p -> p.remove("targetId")),
+                signature(p -> p.remove("method")),
+                signature(p -> p.remove("source")),
+                signature(p -> p.putArray("strokes").addArray().addObject().put("x", 1).put("y", 2)),
+                signature(p -> p.put("imageDataUrl", "x")),
+                signature(p -> p.putObject("extra").put("signature_png", "x")),
+                signature(p -> p.put("note", "data:image/png;base64,iVBORw0KGgo=")));
+        List<ObjectNode> all = new ArrayList<>(List.of(onSale, onDebt));
+        all.addAll(bad);
+        JsonNode res = push(Fixtures.batch(shop, deviceA, all, List.of()));
+        assertEquals(List.of(onSale.get("id").asText(), onDebt.get("id").asText()), ids(res.get("acceptedIds")));
+        assertEquals(Collections.nCopies(bad.size(), "invalid"), res.get("rejected").findValuesAsText("reason"));
+        assertEquals(onSale.get("payload"), pullAll(owner).get("events").get(0).get("payload"));
+    }
+
     @Test
     void batchLimitsAre200RecordsAnd256Kilobytes() {
         List<ObjectNode> many = new ArrayList<>();
