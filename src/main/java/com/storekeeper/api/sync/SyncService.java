@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.storekeeper.api.access.Caller;
 import com.storekeeper.api.sync.PushRecords.Checked;
 import com.storekeeper.api.sync.PushRecords.Event;
 import com.storekeeper.api.sync.PushRecords.Thing;
@@ -72,7 +73,8 @@ public class SyncService {
      * never passes a record that was not returned.
      */
     @Transactional
-    public PullResult pull(UUID shopId, long since, int limit, boolean owner) {
+    public PullResult pull(Caller caller, UUID shopId, long since, int limit) {
+        boolean owner = caller.isOwner();
         List<PulledEvent> events = new ArrayList<>();
         List<PulledThing> things = new ArrayList<>();
         long cursor = since;
@@ -89,6 +91,7 @@ public class SyncService {
                           data, field_clock, NULL, NULL, NULL, updated_at, deleted_at
                    FROM thing WHERE shop_id = ? AND seq > ? ORDER BY seq LIMIT ?)
                 ) r ORDER BY seq LIMIT ?""")) {
+            SyncAccess.require(c, caller, shopId);
             ps.setObject(1, shopId);
             ps.setLong(2, since);
             ps.setInt(3, limit + 1);
@@ -160,12 +163,13 @@ public class SyncService {
     }
 
     @Transactional
-    public PushResult push(UUID shopId, List<Checked<Event>> events, List<Checked<Thing>> things) {
+    public PushResult push(Caller caller, UUID shopId, List<Checked<Event>> events, List<Checked<Thing>> things) {
         List<String> accepted = new ArrayList<>();
         List<Rejection> rejected = new ArrayList<>();
         try (Connection c = dataSource.getConnection()) {
             lockShop(c, shopId);
             requireRegisteredShop(c, shopId);
+            SyncAccess.require(c, caller, shopId);
             for (Checked<Event> e : events) {
                 String reason = !e.ok() ? e.reason() : rejectPushedRecords ? DEV_FORCED_REJECTION : applyEvent(c, e.record());
                 record(e.id(), reason, accepted, rejected);

@@ -36,7 +36,7 @@ ones before pushing.
 ```json
 { "deviceId": "uuid", "batchId": "uuid", "shopId": "uuid", "events": [], "things": [] }
 ```
-At most 200 records and 256 KB (after gzip) per batch, otherwise 413. A missing or invalid token is 401 `{"error": "unauthorized"}`; a `shopId` not in the token is 403 `{"error": "forbidden"}`. A shop that was never registered (`POST /v1/auth/register-shop` or `POST /v1/shops`) is 404 `{"error": "shop_not_registered"}` for the whole batch: a push never creates a shop.
+At most 200 records and 256 KB (after gzip) per batch, otherwise 413. A missing or invalid token is 401 `{"error": "unauthorized"}`; a `shopId` not in the token is 403 `{"error": "forbidden"}`. Push and pull also check the database: a removed or moved salesperson (for the old shop) and a blocked device get 403 `forbidden` at once, even with a token that has not expired. On a 403 the client refreshes its token and reads `shopIds` again. A shop that was never registered (`POST /v1/auth/register-shop` or `POST /v1/shops`) is 404 `{"error": "shop_not_registered"}` for the whole batch: a push never creates a shop.
 
 Event: `{ id, shopId, deviceId, actorId, type, v, createdAt, reversalOf, payload: {...} }`. `actorId` must be the signed-in user's id, else the record is rejected (`invalid_actor`); a thing change need not carry one, but if it does the same rule applies. Records made before sign-up pass because the phone's id becomes the user id (decision 6). Immutable. A repeat with identical content is accepted. Different content under an existing id is rejected (`conflict`).
 

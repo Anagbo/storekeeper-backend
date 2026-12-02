@@ -25,7 +25,7 @@ errors are `{"error": "<code>"}`; times are epoch milliseconds.
   each user gets their own refresh token family there. An owner lists and revokes the devices on
   which a user of one of their shops signed in; the list shows only those users. Revoking a device
   ends the sessions of the owner's shops' users on it: no refresh at once, access tokens end within
-  15 minutes. Users of other shops on the same device keep their sessions. Only when every user
+  15 minutes (at once for sync if the device is blocked). Users of other shops on the same device keep their sessions. Only when every user
   linked to the device belongs to the owner's shops is the device blocked too: then nobody can
   sign in again under that device id.
 - **Shops** are made on the device (UUID v7). A push for a shop that was never registered is
@@ -42,6 +42,9 @@ errors are `{"error": "<code>"}`; times are epoch milliseconds.
 | `POST /shops` | owner | adds a shop; it appears in `shopIds` at the next refresh |
 | `POST /shops/{shopId}/staff` | owner | `{name, phone, tempPin}` creates a salesperson |
 | `POST /shops/{shopId}/staff/{userId}/reset-pin` | owner | `{tempPin}`; ends the salesperson's sessions |
+| `GET /shops/{shopId}/staff` | owner | the shop's people, owner first: `{userId, name, phone, role, devices: [{id, name, lastSeenAt, revokedAt}]}` |
+| `POST /shops/{shopId}/staff/{userId}/remove` | owner | no body; ends the salesperson's access at once, keeps their records |
+| `POST /shops/{shopId}/staff/{userId}/move` | owner | `{toShopId}`, another shop of the same owner |
 | `GET /devices` | owner | devices with a user of the owner's shops: `{id, name, registeredAt, lastSeenAt, revokedAt, users: [{userId, userName, role, lastLoginAt}]}` |
 | `POST /devices/{id}/revoke` | owner | ends the sessions of the owner's shops' users on it; returns `{endedSessionsFor: [userIds], deviceBlocked}`; `deviceBlocked` is `false` while a user of another shop is linked; `404` if no user of the owner's shops is on it |
 
@@ -71,9 +74,9 @@ Codes the client must handle:
 | `pin_change_required` | 403 | the PIN is a temp PIN: call `change-pin` |
 | `device_revoked` | 403 | this `deviceId` was revoked by an owner; nobody can sign in on it |
 | `unauthorized` | 401 | bearer endpoint called without a token, or with an expired, tampered, wrong-issuer or incomplete one (a claim missing, an unknown role). Sends `WWW-Authenticate: Bearer`. The client refreshes, then signs in again |
-| `forbidden` | 403 | the token is valid but its role or shops do not allow the call: a salesperson token on an owner endpoint, or a `shopId` (path, query or push body) not in the token |
+| `forbidden` | 403 | the token is valid but its role or shops do not allow the call: a salesperson token on an owner endpoint, or a `shopId` (path, query or push body) not in the token. Sync also sends it when the salesperson was removed or moved, or the device is blocked |
 | `owner_only` | 403 | the token says owner but the database no longer does. Treat it like `forbidden` |
-| `not_found` | 404 | reset-pin: the user is not a salesperson of that shop; revoke: no user of the owner's shops is on that device |
+| `not_found` | 404 | reset-pin, staff remove and move: the user is not a salesperson of that shop; revoke: no user of the owner's shops is on that device |
 | `shop_not_registered` | 404 | `POST /v1/sync/push` for a shop that was never registered |
 | `registration_failed` | 409 | register-shop: the phone or the `shopId` already exists |
 | `user_id_taken` | 409 | register-shop: a user already has that `userId` |
@@ -190,6 +193,27 @@ Response `{"userId": string}`. Errors: `401 unauthorized`, `400 invalid_shopId` 
 
 Request `{"tempPin": string}` (required, 6 digits). Ends the salesperson's sessions.
 Errors: `401 unauthorized`, `400 invalid_shopId|invalid_userId` (path), `403 forbidden` (salesperson token, or `shopId` not in the token), `400 invalid_tempPin|invalid_body`, `403 owner_only`, `404 not_found`.
+
+### `GET /v1/shops/{shopId}/staff` (bearer, owner of that shop) → `200` array
+
+The shop's users, owner first, then by name. Each item: `userId`, `name`, `phone`, `role` (strings) and
+`devices` (latest sign-in first, `[]` if none): `id` string, `name` string, `lastSeenAt` integer or
+null, `revokedAt` integer or null.
+Errors: `401 unauthorized`, `400 invalid_shopId` (path), `403 forbidden`, `403 owner_only`.
+
+### `POST /v1/shops/{shopId}/staff/{userId}/remove` (bearer, owner of that shop) → `204`, no body
+
+No request body. Ends the membership and the refresh tokens, and blocks the devices only they used; a
+device someone else also signed in on is unlinked from them instead. Sync refuses their access token
+at once. Records already on the server stay; records still only on their phone can no longer be sent.
+The phone number stays in use, so it cannot be added again without support.
+Errors: `401 unauthorized`, `400 invalid_shopId|invalid_userId` (path), `403 forbidden`, `403 owner_only`, `404 not_found`.
+
+### `POST /v1/shops/{shopId}/staff/{userId}/move` (bearer, owner of both shops) → `204`, no body
+
+Request `{"toShopId": string}` (required, a different shop). The salesperson stays signed in: the next
+refresh gives the new shop. Sync to the old shop stops at once, so their phone should sync first.
+Errors: `401 unauthorized`, `400 invalid_shopId|invalid_userId` (path), `400 invalid_toShopId|invalid_body`, `403 forbidden`, `403 owner_only` (also when `toShopId` is not the caller's), `404 not_found`.
 
 ### `GET /v1/devices` (bearer, owner) → `200` array
 

@@ -70,6 +70,22 @@ public final class AuthApi {
         }
     }
 
+    public record MoveStaff(String toShopId) {
+    }
+
+    /** A user of a shop, the owner included, and the devices they signed in on (latest first). */
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    public record Staff(String userId, String name, String phone, String role, List<StaffDevice> devices) {
+        @Override
+        public String toString() {
+            return "Staff[userId=" + userId + ", role=" + role + "]";
+        }
+    }
+
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    public record StaffDevice(String id, String name, Long lastSeenAt, Long revokedAt) {
+    }
+
     public record NewRecoveryCode(String pin) {
         @Override
         public String toString() {

@@ -51,6 +51,34 @@ public class OwnerResource {
         return Response.status(201).entity(Map.of("userId", userId.toString())).build();
     }
 
+    @GET
+    @Path("/shops/{shopId}/staff")
+    public List<AuthApi.Staff> staff(@PathParam("shopId") String shopId) {
+        UUID shop = AuthService.uuid(shopId, "shopId");
+        Caller owner = callers.requireOwnerOf(shop);
+        return auth.staff(owner.userId(), shop);
+    }
+
+    @POST
+    @Path("/shops/{shopId}/staff/{userId}/remove")
+    @Consumes(MediaType.WILDCARD) // no body
+    public Response removeStaff(@PathParam("shopId") String shopId, @PathParam("userId") String userId) {
+        UUID shop = AuthService.uuid(shopId, "shopId");
+        Caller owner = callers.requireOwnerOf(shop);
+        auth.removeStaff(owner.userId(), shop, AuthService.uuid(userId, "userId"));
+        return Response.noContent().build();
+    }
+
+    @POST
+    @Path("/shops/{shopId}/staff/{userId}/move")
+    public Response moveStaff(@PathParam("shopId") String shopId, @PathParam("userId") String userId,
+            AuthApi.MoveStaff body) {
+        UUID shop = AuthService.uuid(shopId, "shopId");
+        Caller owner = callers.requireOwnerOf(shop);
+        auth.moveStaff(owner.userId(), shop, AuthService.uuid(userId, "userId"), AuthResource.required(body));
+        return Response.noContent().build();
+    }
+
     @POST
     @Path("/shops/{shopId}/staff/{userId}/reset-pin")
     public Response resetPin(@PathParam("shopId") String shopId, @PathParam("userId") String userId,

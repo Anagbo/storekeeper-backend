@@ -1,0 +1,23 @@
+{
+  "method": "GET",
+  "path": "/v1/shops/{shopId}/staff",
+  "bearer": "owner",
+  "request": null,
+  "status": 200,
+  "response": [
+    {
+      "userId": "8c3e9b1a-4d2f-47a6-b5e0-92c17f3d6e41",
+      "name": "Kofi Boateng",
+      "phone": "+233208765432",
+      "role": "salesperson",
+      "devices": [
+        {
+          "id": "0193a8c0-0000-7000-8000-0000000000d2",
+          "name": "Samsung A14",
+          "lastSeenAt": 1796025600000,
+          "revokedAt": null
+        }
+      ]
+    }
+  ]
+}

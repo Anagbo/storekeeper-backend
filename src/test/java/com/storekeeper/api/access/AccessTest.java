@@ -16,7 +16,7 @@ class AccessTest {
     @Test
     void tokenForTheShopIsAccepted() {
         UUID user = UUID.randomUUID();
-        given().auth().oauth2(TestTokens.token(user, Role.SALESPERSON, shopA, shopB))
+        given().auth().oauth2(TestTokens.unregistered(user, Role.SALESPERSON, shopA, shopB))
                 .get("/test/access/" + shopA)
                 .then().statusCode(200)
                 .body("userId", equalTo(user.toString()))

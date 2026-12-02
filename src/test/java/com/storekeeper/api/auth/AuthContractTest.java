@@ -152,6 +152,34 @@ class AuthContractTest {
     }
 
     @Test
+    void listStaff() {
+        StaffFixture s = StaffFixture.create(client);
+        ObjectNode f = load("staff-list.json");
+        check(f, call(f, s.owner.access(), null, Map.of("shopId", s.owner.shopId.toString())));
+    }
+
+    @Test
+    void removeStaff() {
+        StaffFixture s = StaffFixture.create(client);
+        ObjectNode f = load("staff-remove.json");
+        check(f, call(f, s.owner.access(), null,
+                Map.of("shopId", s.owner.shopId.toString(), "userId", s.userId)));
+    }
+
+    @Test
+    void moveStaff() {
+        StaffFixture s = StaffFixture.create(client);
+        UUID second = UUID.randomUUID();
+        given().auth().oauth2(s.owner.access()).contentType(ContentType.JSON)
+                .body(Map.of("shopId", second.toString(), "shopName", "Second", "country", "GH"))
+                .post("/v1/shops").then().statusCode(201);
+        ObjectNode f = load("staff-move.json");
+        ObjectNode req = request(f, AuthApi.MoveStaff.class);
+        req.put("toShopId", second.toString());
+        check(f, call(f, s.owner.access(), req, Map.of("shopId", s.owner.shopId.toString(), "userId", s.userId)));
+    }
+
+    @Test
     void resetStaffPin() {
         StaffFixture s = StaffFixture.create(client);
         ObjectNode f = load("staff-reset-pin.json");

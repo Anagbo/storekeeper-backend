@@ -80,7 +80,7 @@ public class SyncResource {
         for (JsonNode t : things) {
             checkedThings.add(PushRecords.thing(t, shopId, caller, now));
         }
-        return Response.ok(sync.push(shopId, checkedEvents, checkedThings)).build();
+        return Response.ok(sync.push(caller, shopId, checkedEvents, checkedThings)).build();
     }
 
     /** Records of one shop after {@code since}, in seq order. One cursor per shop. */
@@ -100,7 +100,7 @@ public class SyncResource {
             throw new BadRequestException("since must be >= 0 and limit >= 1");
         }
         Caller caller = callers.requireShop(shop);
-        return sync.pull(shop, since, Math.min(limit, MAX_PULL), caller.isOwner());
+        return sync.pull(caller, shop, since, Math.min(limit, MAX_PULL));
     }
 
     private static Response tooLarge() {

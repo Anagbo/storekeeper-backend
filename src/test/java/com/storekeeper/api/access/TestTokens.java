@@ -17,9 +17,10 @@ import java.util.UUID;
  * see exactly the tokens sign-in issues. In dev and test the smallrye-jwt extension makes
  * an in-memory key pair, so no key is ever written.
  *
- * <p>A push is refused for a shop that was never registered, so these helpers also make
- * sure the named shops exist, as registration would. Use {@link #unregistered} for a
- * token whose shops are not in the database, and {@link #withRawRole} for a token the
+ * <p>Sync is refused for a shop that was never registered or that the user is no member of, so
+ * these helpers also make sure the user, the shops and the memberships exist, as registration
+ * would. Use {@link #unregistered} for a token with nothing in the database, and
+ * {@link #withRawRole} for a token the
  * signer would never make.
  */
 public final class TestTokens {
@@ -39,7 +40,7 @@ public final class TestTokens {
     }
 
     public static String token(UUID userId, Role role, UUID... shopIds) {
-        registerShops(shopIds);
+        register(userId, role, shopIds);
         return unregistered(userId, role, shopIds);
     }
 
@@ -59,17 +60,28 @@ public final class TestTokens {
                 .sign();
     }
 
-    private static void registerShops(UUID... shopIds) {
+    private static void register(UUID userId, Role role, UUID... shopIds) {
         AgroalDataSource ds = Arc.container().instance(AgroalDataSource.class).get();
-        try (Connection c = ds.getConnection();
-                PreparedStatement ps = c.prepareStatement(
-                        "INSERT INTO shop (id, name, country) VALUES (?, 'Test shop', 'GH') ON CONFLICT (id) DO NOTHING")) {
+        try (Connection c = ds.getConnection()) {
+            run(c, "INSERT INTO app_user (id, phone, pin_hash, role) VALUES (?, ?, 'x', ?) ON CONFLICT DO NOTHING",
+                    userId, "test-" + userId, role.claim());
             for (UUID id : shopIds) {
-                ps.setObject(1, id);
-                ps.executeUpdate();
+                run(c, "INSERT INTO shop (id, name, country) VALUES (?, 'Test shop', 'GH') ON CONFLICT DO NOTHING", id);
+                run(c, """
+                        INSERT INTO membership (user_id, shop_id, role) VALUES (?, ?, ?)
+                        ON CONFLICT (user_id, shop_id) DO NOTHING""", userId, id, role.claim());
             }
         } catch (SQLException e) {
             throw new IllegalStateException(e);
+        }
+    }
+
+    private static void run(Connection c, String sql, Object... params) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement(sql)) {
+            for (int i = 0; i < params.length; i++) {
+                ps.setObject(i + 1, params[i]);
+            }
+            ps.executeUpdate();
         }
     }
 }

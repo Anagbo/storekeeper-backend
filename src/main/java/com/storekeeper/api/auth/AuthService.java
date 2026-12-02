@@ -481,6 +481,100 @@ public class AuthService {
         }
     }
 
+    /** The users of one shop, owner first, each with the devices they signed in on. */
+    @Transactional
+    public List<AuthApi.Staff> staff(UUID ownerId, UUID shopId) {
+        try (Connection c = dataSource.getConnection()) {
+            requireOwnerOf(c, ownerId, shopId);
+            record Row(AuthApi.Staff staff, AuthApi.StaffDevice device) {
+            }
+            List<Row> rows = Sql.list(c, """
+                    SELECT u.id, u.name, u.phone, m.role,
+                           d.id AS device_id, d.name AS device_name, d.last_seen_at, d.revoked_at
+                    FROM membership m
+                    JOIN app_user u ON u.id = m.user_id
+                    LEFT JOIN device_user du ON du.user_id = u.id
+                    LEFT JOIN device d ON d.id = du.device_id
+                    WHERE m.shop_id = ?
+                    ORDER BY m.role, u.name, u.id, du.last_login_at DESC""",
+                    rs -> new Row(new AuthApi.Staff(rs.getString("id"), rs.getString("name"), rs.getString("phone"),
+                            rs.getString("role"), new ArrayList<>()),
+                            rs.getString("device_id") == null ? null
+                                    : new AuthApi.StaffDevice(rs.getString("device_id"), rs.getString("device_name"),
+                                            ms(Sql.instant(rs, "last_seen_at")), ms(Sql.instant(rs, "revoked_at")))),
+                    shopId);
+            List<AuthApi.Staff> out = new ArrayList<>();
+            for (Row r : rows) {
+                if (out.isEmpty() || !out.get(out.size() - 1).userId().equals(r.staff().userId())) {
+                    out.add(r.staff());
+                }
+                if (r.device() != null) {
+                    out.get(out.size() - 1).devices().add(r.device());
+                }
+            }
+            return out;
+        } catch (SQLException e) {
+            throw new IllegalStateException("list staff failed", e);
+        }
+    }
+
+    /**
+     * Takes a salesperson off the shop: membership, refresh tokens and devices end at once, and sync
+     * refuses their access token. Their records stay. A device someone else also signed in on is not
+     * blocked, only unlinked from them.
+     */
+    @Transactional
+    public void removeStaff(UUID ownerId, UUID shopId, UUID userId) {
+        Instant now = clock.now();
+        try (Connection c = dataSource.getConnection()) {
+            requireOwnerOf(c, ownerId, shopId);
+            // Same lock as sign-in (checkPin), so a sign-in cannot slip in while we remove them.
+            Sql.one(c, "SELECT 1 FROM app_user WHERE id = ? FOR UPDATE", rs -> 1, userId);
+            if (Sql.update(c, "DELETE FROM membership WHERE user_id = ? AND shop_id = ? AND role = 'salesperson'",
+                    userId, shopId) == 0) {
+                throw new AuthFailure(404, "not_found");
+            }
+            revokeUserTokens(c, userId, now);
+            List<UUID> devices = Sql.list(c, """
+                    SELECT d.id FROM device d JOIN device_user du ON du.device_id = d.id
+                    WHERE du.user_id = ? ORDER BY d.id FOR UPDATE OF d""", rs -> Sql.uuid(rs, "id"), userId);
+            for (UUID deviceId : devices) {
+                boolean shared = Sql.one(c, "SELECT 1 FROM device_user WHERE device_id = ? AND user_id <> ? LIMIT 1",
+                        rs -> 1, deviceId, userId) != null;
+                if (shared) {
+                    Sql.update(c, "DELETE FROM device_user WHERE device_id = ? AND user_id = ?", deviceId, userId);
+                } else {
+                    Sql.update(c, "UPDATE device SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", now, deviceId);
+                }
+            }
+            LOG.infof("owner %s removed salesperson %s from shop %s (%d devices)", ownerId, userId, shopId,
+                    devices.size());
+        } catch (SQLException e) {
+            throw new IllegalStateException("remove staff failed", e);
+        }
+    }
+
+    /** Moves a salesperson to another shop of the same owner. They stay signed in; sync to the old shop ends at once. */
+    @Transactional
+    public void moveStaff(UUID ownerId, UUID shopId, UUID userId, AuthApi.MoveStaff r) {
+        UUID toShopId = uuid(r.toShopId(), "toShopId");
+        if (toShopId.equals(shopId)) {
+            throw AuthFailure.invalid("toShopId");
+        }
+        try (Connection c = dataSource.getConnection()) {
+            requireOwnerOf(c, ownerId, shopId);
+            requireOwnerOf(c, ownerId, toShopId);
+            if (Sql.update(c, """
+                    UPDATE membership SET shop_id = ? WHERE user_id = ? AND shop_id = ? AND role = 'salesperson'""",
+                    toShopId, userId, shopId) == 0) {
+                throw new AuthFailure(404, "not_found");
+            }
+            LOG.infof("owner %s moved salesperson %s from shop %s to shop %s", ownerId, userId, shopId, toShopId);
+        } catch (SQLException e) {
+            throw new IllegalStateException("move staff failed", e);
+        }
+    }
+
     /**
      * Devices on which a user of one of the owner's shops (the owner included) signed in.
      * Each lists only those users, never users of other shops who share the device.
