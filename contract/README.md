@@ -23,6 +23,7 @@ ones before pushing.
 
 ## Decisions (owner, 2 Dec 2026)
 6. **The owner's phone id is the owner's user id.** `register-shop` sends `userId`, the id the phone already writes as `actorId` on its records, and the server keeps it as the user id. It must be a full UUID (`400 invalid_userId`) that no user has (`409 user_id_taken`). A salesperson's user id is made by the server.
+7. **One account, one role.** An account is an owner or a salesperson, never both, and a salesperson belongs to exactly one shop. Adding a salesperson with a phone that already has an account (an owner's included) is `409 phone_in_use`; signing up as owner with a salesperson's phone is `409 registration_failed`. The database enforces both rules.
 
 ## Rules
 - Money is integer minor units (pesewas). Every field whose name ends in `Pesewas` or `_pesewas`, plus `total_amount` and `installmentAmount`, must be an integer or null, at any depth, including in every line inside `items_json`. Otherwise the record is rejected (`non_integer_money`). An `items_json` that is not a string holding a JSON array of objects is `invalid`.

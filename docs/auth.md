@@ -78,7 +78,7 @@ Codes the client must handle:
 | `registration_failed` | 409 | register-shop: the phone or the `shopId` already exists |
 | `user_id_taken` | 409 | register-shop: a user already has that `userId` |
 | `shop_exists` | 409 | `POST /shops`: the `shopId` already exists |
-| `phone_in_use` | 409 | staff create: the phone already belongs to a user |
+| `phone_in_use` | 409 | staff create: the phone already belongs to a user, owner or salesperson (an account is never both) |
 | `too_many_attempts` | 429 | rate limit (per IP or per phone); counted before the fields are checked, so an invalid request counts too |
 
 ### Session (response of register-shop, login, change-pin, recover-owner-pin, refresh)

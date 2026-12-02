@@ -82,7 +82,7 @@ public class AuthService {
             requireUsableDevice(c, deviceId);
             // The phone's own id becomes the user id, so records made before sign-up carry it already.
             if (Sql.update(c, """
-                    INSERT INTO app_user (id, phone, pin_hash, name, created_at) VALUES (?, ?, ?, ?, ?)
+                    INSERT INTO app_user (id, phone, pin_hash, name, created_at, role) VALUES (?, ?, ?, ?, ?, 'owner')
                     ON CONFLICT DO NOTHING""", userId, phone, SecretHash.hash(pin), name, now) == 0) {
                 boolean phoneTaken = Sql.one(c, "SELECT 1 FROM app_user WHERE phone = ?", rs -> 1, phone) != null;
                 LOG.infof("registration refused for phone %s", Phones.mask(phone));
@@ -445,9 +445,10 @@ public class AuthService {
         try (Connection c = dataSource.getConnection()) {
             requireOwnerOf(c, ownerId, shopId);
             UUID userId = UUID.randomUUID();
+            // A phone that has an account, an owner's included, is refused: one account, one role.
             if (Sql.update(c, """
-                    INSERT INTO app_user (id, phone, pin_hash, name, created_at, must_change_pin)
-                    VALUES (?, ?, ?, ?, ?, true) ON CONFLICT (phone) DO NOTHING""",
+                    INSERT INTO app_user (id, phone, pin_hash, name, created_at, must_change_pin, role)
+                    VALUES (?, ?, ?, ?, ?, true, 'salesperson') ON CONFLICT (phone) DO NOTHING""",
                     userId, phone, SecretHash.hash(tempPin), name, now) == 0) {
                 throw new AuthFailure(409, "phone_in_use");
             }

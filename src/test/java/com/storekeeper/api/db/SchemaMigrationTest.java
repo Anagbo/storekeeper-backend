@@ -2,6 +2,7 @@ package com.storekeeper.api.db;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.agroal.api.AgroalDataSource;
@@ -13,6 +14,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -130,6 +132,43 @@ class SchemaMigrationTest {
         assertEquals("NO uuid", single(column, "device_user.device_id"));
         assertEquals("NO uuid", single(column, "device_user.user_id"));
         assertEquals("NO timestamp with time zone", single(column, "device_user.last_login_at"));
+    }
+
+    @Test
+    void v7KeepsAnAccountToOneRoleAndASalespersonToOneShop() throws SQLException {
+        UUID shop1 = UUID.randomUUID();
+        UUID shop2 = UUID.randomUUID();
+        UUID owner = UUID.randomUUID();
+        UUID staff = UUID.randomUUID();
+        try (Connection c = dataSource.getConnection()) {
+            for (UUID shop : List.of(shop1, shop2)) {
+                run(c, "INSERT INTO shop (id, name) VALUES (?, 'Shop')", shop);
+            }
+            run(c, "INSERT INTO app_user (id, phone, pin_hash, role) VALUES (?, ?, 'x', 'owner')", owner, "t" + owner);
+            run(c, "INSERT INTO app_user (id, phone, pin_hash, role) VALUES (?, ?, 'x', 'salesperson')", staff, "t" + staff);
+            String member = "INSERT INTO membership (user_id, shop_id, role) VALUES (?, ?, ?)";
+            run(c, member, owner, shop1, "owner");
+            run(c, member, owner, shop2, "owner"); // several shops are fine for an owner
+            run(c, member, staff, shop1, "salesperson");
+            refused(c, "23505", member, staff, shop2, "salesperson");
+            refused(c, "23503", member, staff, shop2, "owner");
+            run(c, "DELETE FROM membership WHERE user_id = ? AND shop_id = ?", owner, shop2);
+            refused(c, "23503", member, owner, shop2, "salesperson");
+            refused(c, "23503", "UPDATE app_user SET role = 'salesperson' WHERE id = ?", owner);
+        }
+    }
+
+    private static void run(Connection c, String sql, Object... params) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement(sql)) {
+            for (int i = 0; i < params.length; i++) {
+                ps.setObject(i + 1, params[i]);
+            }
+            ps.executeUpdate();
+        }
+    }
+
+    private static void refused(Connection c, String sqlState, String sql, Object... params) {
+        assertEquals(sqlState, assertThrows(SQLException.class, () -> run(c, sql, params)).getSQLState());
     }
 
     private boolean exists(String sql, String param) throws SQLException {

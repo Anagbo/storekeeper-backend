@@ -58,6 +58,20 @@ class StaffAndDevicesTest {
     }
 
     @Test
+    void anAccountIsAnOwnerOrASalespersonNeverBoth() {
+        StaffFixture s = StaffFixture.create(client);
+        AuthClient.Owner other = client.newOwner();
+        for (String taken : java.util.List.of(s.owner.phone, other.phone, s.phone)) {
+            given().auth().oauth2(s.owner.access()).contentType(ContentType.JSON)
+                    .body(Map.of("name", "Kofi", "phone", taken, "tempPin", StaffFixture.TEMP_PIN))
+                    .post("/v1/shops/" + s.owner.shopId + "/staff")
+                    .then().statusCode(409).body("error", equalTo("phone_in_use"));
+        }
+        client.register(s.phone, AuthClient.PIN, UUID.randomUUID(), UUID.randomUUID())
+                .statusCode(409).body("error", equalTo("registration_failed"));
+    }
+
+    @Test
     void anOwnerCannotResetSomeoneOutsideTheirShop() {
         StaffFixture s = StaffFixture.create(client);
         AuthClient.Owner other = client.newOwner();
