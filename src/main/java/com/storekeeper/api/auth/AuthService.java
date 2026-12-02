@@ -44,7 +44,14 @@ public class AuthService {
     }
 
     /** What the user may do now, read from memberships. */
-    record Access(Role role, List<UUID> shopIds) {
+    record Access(Role role, List<AuthApi.Shop> shops) {
+        List<UUID> shopIds() {
+            return shops.stream().map(s -> UUID.fromString(s.id())).toList();
+        }
+
+        List<String> shopIdTexts() {
+            return shops.stream().map(AuthApi.Shop::id).toList();
+        }
     }
 
     record User(UUID id, String phone, String pinHash, boolean mustChangePin, Instant lockedUntil,
@@ -98,7 +105,7 @@ public class AuthService {
             Sql.update(c, "INSERT INTO membership (user_id, shop_id, role, created_at) VALUES (?, ?, 'owner', ?)",
                     userId, shopId, now);
             String code = newRecoveryCode(c, userId, now);
-            Access access = new Access(Role.OWNER, List.of(shopId));
+            Access access = access(c, userId);
             attachDevice(c, userId, deviceId, deviceName, now);
             LOG.infof("registered shop %s for user %s (phone %s)", shopId, userId, Phones.mask(phone));
             return issue(c, userId, access, deviceId, null, null, now, code);
@@ -406,15 +413,18 @@ public class AuthService {
                 : recoveryCode == null && Sql.one(c, "SELECT 1 FROM recovery_code WHERE user_id = ? AND used_at IS NULL",
                         rs -> 1, userId) == null;
         return new Session(jwt.token(), jwt.expiresAt().toEpochMilli(), raw, expires.toEpochMilli(),
-                userId.toString(), access.role().claim(), access.shopIds().stream().map(UUID::toString).toList(),
+                userId.toString(), access.role().claim(), access.shopIdTexts(), access.shops(),
                 deviceId.toString(), recoveryCode, needsCode);
     }
 
     // ---------------------------------------------------------------- shops, staff, devices
 
-    /** Adds a shop made on the owner's device. It appears in {@code shopIds} at the next refresh. */
+    /**
+     * Adds a shop made on the owner's device and returns an access token that covers it. Only for a
+     * sign-in that could still refresh, so a revoked device cannot stretch its access this way.
+     */
     @Transactional
-    public void addShop(UUID ownerId, AuthApi.NewShop r) {
+    public AuthApi.ShopAdded addShop(UUID ownerId, UUID deviceId, AuthApi.NewShop r) {
         UUID shopId = uuid(r.shopId(), "shopId");
         String shopName = text(r.shopName(), "shopName");
         String country = country(r.country());
@@ -423,6 +433,13 @@ public class AuthService {
             if (!hasRole(c, ownerId, Role.OWNER)) {
                 throw new AuthFailure(403, "owner_only");
             }
+            requireUsableDevice(c, deviceId);
+            if (Sql.one(c, """
+                    SELECT 1 FROM refresh_token
+                    WHERE user_id = ? AND device_id = ? AND revoked_at IS NULL AND rotated_at IS NULL
+                      AND expires_at > ? LIMIT 1""", rs -> 1, ownerId, deviceId, now) == null) {
+                throw new AuthFailure(401, "unauthorized");
+            }
             if (Sql.update(c, "INSERT INTO shop (id, name, country, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
                     shopId, shopName, country, now) == 0) {
                 throw new AuthFailure(409, "shop_exists");
@@ -430,6 +447,10 @@ public class AuthService {
             Sql.update(c, "INSERT INTO membership (user_id, shop_id, role, created_at) VALUES (?, ?, 'owner', ?)",
                     ownerId, shopId, now);
             LOG.infof("owner %s added shop %s", ownerId, shopId);
+            Access access = access(c, ownerId);
+            AccessTokens.Signed jwt = accessTokens.sign(ownerId, access.role(), access.shopIds(), deviceId);
+            return new AuthApi.ShopAdded(shopId.toString(), jwt.token(), jwt.expiresAt().toEpochMilli(),
+                    access.shopIdTexts(), access.shops());
         } catch (SQLException e) {
             throw new IllegalStateException("add shop failed", e);
         }
@@ -735,21 +756,19 @@ public class AuthService {
     }
 
     /**
-     * Role and shops from memberships: an owner of any shop signs in as owner of those
-     * shops; otherwise as salesperson of theirs. Null when the user has no shop.
+     * Role and shops from memberships (an account has one role, V7). Null when the user has no
+     * shop. A shop's name is the synced one, so a rename on a phone shows.
      */
     private static Access accessOrNull(Connection c, UUID userId) throws SQLException {
-        List<String[]> rows = Sql.list(c, "SELECT shop_id::text, role FROM membership WHERE user_id = ? ORDER BY shop_id",
-                rs -> new String[] {rs.getString(1), rs.getString(2)}, userId);
-        List<UUID> owned = new ArrayList<>();
-        List<UUID> staffed = new ArrayList<>();
-        for (String[] r : rows) {
-            (r[1].equals(Role.OWNER.claim()) ? owned : staffed).add(UUID.fromString(r[0]));
-        }
-        if (!owned.isEmpty()) {
-            return new Access(Role.OWNER, owned);
-        }
-        return staffed.isEmpty() ? null : new Access(Role.SALESPERSON, staffed);
+        List<AuthApi.Shop> shops = Sql.list(c, """
+                SELECT s.id::text AS id, m.role,
+                       COALESCE(NULLIF((SELECT t.data->>'name' FROM thing t
+                                        WHERE t.shop_id = s.id AND t.id = s.id AND t.kind = 'shop'), ''), s.name) AS name
+                FROM membership m JOIN shop s ON s.id = m.shop_id
+                WHERE m.user_id = ? ORDER BY s.id""",
+                rs -> new AuthApi.Shop(rs.getString("id"), rs.getString("name"), rs.getString("role")), userId);
+        return shops.isEmpty() ? null
+                : new Access(Role.fromClaim(shops.get(0).role()).orElseThrow(), shops);
     }
 
     private static boolean hasRole(Connection c, UUID userId, Role role) throws SQLException {

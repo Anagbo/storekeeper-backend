@@ -37,9 +37,8 @@ public class OwnerResource {
     @Path("/shops")
     public Response addShop(AuthApi.NewShop body) {
         Caller owner = callers.requireOwner();
-        AuthApi.NewShop r = AuthResource.required(body);
-        auth.addShop(owner.userId(), r);
-        return Response.status(201).entity(Map.of("shopId", r.shopId())).build();
+        return Response.status(201)
+                .entity(auth.addShop(owner.userId(), owner.deviceId(), AuthResource.required(body))).build();
     }
 
     @POST

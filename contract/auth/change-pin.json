@@ -18,6 +18,7 @@
     "userId": "8c3e9b1a-4d2f-47a6-b5e0-92c17f3d6e41",
     "role": "salesperson",
     "shopIds": ["0193a8c0-0000-7000-8000-0000000000a1"],
+    "shops": [{ "id": "0193a8c0-0000-7000-8000-0000000000a1", "name": "Ama's Provisions", "role": "salesperson" }],
     "deviceId": "0193a8c0-0000-7000-8000-0000000000d2"
   }
 }

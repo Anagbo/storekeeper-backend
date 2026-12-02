@@ -101,6 +101,19 @@ public final class AuthApi {
         }
     }
 
+    /** A shop the user may use now. The name is the one synced from the phones, else the registered one. */
+    public record Shop(String id, String name, String role) {
+    }
+
+    /** A shop was added: an access token that already covers it (the refresh token stays as it is). */
+    public record ShopAdded(String shopId, String accessToken, long accessExpiresAt, List<String> shopIds,
+            List<Shop> shops) {
+        @Override
+        public String toString() {
+            return "ShopAdded[shopId=" + shopId + "]";
+        }
+    }
+
     /**
      * Tokens for one device. {@code recoveryCode} only after registration and recovery: show it once.
      * {@code needsRecoveryCode} only for an owner: true when they have no usable code (after a
@@ -108,7 +121,7 @@ public final class AuthApi {
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Session(String accessToken, long accessExpiresAt, String refreshToken, long refreshExpiresAt,
-            String userId, String role, List<String> shopIds, String deviceId, String recoveryCode,
+            String userId, String role, List<String> shopIds, List<Shop> shops, String deviceId, String recoveryCode,
             Boolean needsRecoveryCode) {
         @Override
         public String toString() {

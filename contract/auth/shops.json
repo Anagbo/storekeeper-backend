@@ -9,6 +9,13 @@
   },
   "status": 201,
   "response": {
-    "shopId": "0193a8c0-0000-7000-8000-0000000000a2"
+    "shopId": "0193a8c0-0000-7000-8000-0000000000a2",
+    "accessToken": "eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9.eyJpc3MiOiJzdG9yZWtlZXBlciIsInN1YiI6IjVmMGMyZDdlLThhNDEtNGI2ZS05YzNhLTFlMmY0ZDZiOGE5MCIsInJvbGUiOiJvd25lciJ9.Qm9fX2V4YW1wbGVfc2lnbmF0dXJlX25vdF9yZWFs",
+    "accessExpiresAt": 1796026500000,
+    "shopIds": ["0193a8c0-0000-7000-8000-0000000000a1", "0193a8c0-0000-7000-8000-0000000000a2"],
+    "shops": [
+      { "id": "0193a8c0-0000-7000-8000-0000000000a1", "name": "Ama's Provisions", "role": "owner" },
+      { "id": "0193a8c0-0000-7000-8000-0000000000a2", "name": "Ama's Provisions Kejetia", "role": "owner" }
+    ]
   }
 }

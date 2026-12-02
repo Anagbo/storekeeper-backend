@@ -39,7 +39,7 @@ errors are `{"error": "<code>"}`; times are epoch milliseconds.
 | `POST /auth/recover-owner-pin` | owner with the code | `{phone, recoveryCode, newPin, deviceId, deviceName}`; returns tokens and a new code; works while the PIN is locked |
 | `POST /auth/new-recovery-code` | signed-in owner (bearer) | `{pin}`, same lockout and rate limits as login; returns `{recoveryCode}` once and invalidates the old code |
 | `POST /auth/refresh`, `POST /auth/logout` | refresh token | `{refreshToken, deviceId}` (`deviceId` for the grace window); logout ends that sign-in |
-| `POST /shops` | owner | adds a shop; it appears in `shopIds` at the next refresh |
+| `POST /shops` | owner | adds a shop; returns an access token that already covers it |
 | `POST /shops/{shopId}/staff` | owner | `{name, phone, tempPin}` creates a salesperson |
 | `POST /shops/{shopId}/staff/{userId}/reset-pin` | owner | `{tempPin}`; ends the salesperson's sessions |
 | `GET /shops/{shopId}/staff` | owner | the shop's people, owner first: `{userId, name, phone, role, devices: [{id, name, lastSeenAt, revokedAt}]}` |
@@ -95,6 +95,7 @@ Codes the client must handle:
 | `userId` | string | always | UUID. An owner's is the `userId` sent at register-shop; a salesperson's is made by the server |
 | `role` | string | always | `owner` or `salesperson` |
 | `shopIds` | string[] | always | sorted |
+| `shops` | object[] | always | the same shops in the same order: `id`, `name`, `role` (strings). The name is the one synced from the phones, else the one given at registration |
 | `deviceId` | string | always | as sent |
 | `recoveryCode` | string | register-shop and recover-owner-pin only | `XXXX-XXXX-XXXX`; show once. Absent (not null) elsewhere |
 | `needsRecoveryCode` | boolean | owner only | `true` when the owner has no usable code. Absent (not null) for a salesperson |
@@ -177,7 +178,9 @@ Errors: `400 invalid_body`.
 | `shopName` | string | yes | 1 to 100 characters |
 | `country` | string | yes | 2 letters |
 
-Response `{"shopId": string}`. Errors: `401 unauthorized`, `403 forbidden` (salesperson token), `400 invalid_shopId|invalid_shopName|invalid_country|invalid_body`, `403 owner_only`, `409 shop_exists`.
+Response `{"shopId", "accessToken", "accessExpiresAt", "shopIds", "shops"}` (types as in Session). The access token
+already covers the new shop; the refresh token does not change. If the answer is lost, a retry gets
+`409 shop_exists` and the shop is in the next refresh. Errors: `401 unauthorized` (also when the sign-in on this device has ended), `403 forbidden` (salesperson token), `400 invalid_shopId|invalid_shopName|invalid_country|invalid_body`, `403 owner_only`, `403 device_revoked`, `409 shop_exists`.
 
 ### `POST /v1/shops/{shopId}/staff` (bearer, owner of that shop) → `201`
 

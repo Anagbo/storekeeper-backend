@@ -56,6 +56,53 @@ class StaffEndpointsTest {
     }
 
     @Test
+    void creatingAShopReturnsATokenThatCoversItAndSignInListsTheShops() {
+        AuthClient.Owner o = client.newOwner();
+        UUID second = UUID.randomUUID();
+        String fresh = given().auth().oauth2(o.access()).contentType(ContentType.JSON)
+                .body(Map.of("shopId", second.toString(), "shopName", "Second", "country", "GH"))
+                .post("/v1/shops").then().statusCode(201)
+                .body("shopId", equalTo(second.toString()))
+                .body("shops.size()", equalTo(2))
+                .extract().path("accessToken");
+        pull(o.access(), second).statusCode(403); // the old token does not name it
+        pull(fresh, second).statusCode(200);
+        pull(fresh, o.shopId).statusCode(200);
+
+        for (ValidatableResponse r : java.util.List.of(client.login(o.phone, AuthClient.PIN, o.deviceId),
+                client.refresh(o.refresh()))) {
+            r.statusCode(200).body("shopIds.size()", equalTo(2))
+                    .body("shops.find { it.id == '%s' }.name".formatted(second), equalTo("Second"))
+                    .body("shops.find { it.id == '%s' }.name".formatted(o.shopId), equalTo("Ama Provisions"))
+                    .body("shops.role", contains("owner", "owner"));
+        }
+    }
+
+    @Test
+    void aRenamedShopIsListedByItsSyncedName() {
+        AuthClient.Owner o = client.newOwner();
+        given().auth().oauth2(o.access()).contentType(ContentType.JSON).body("""
+                {"deviceId":"%1$s","batchId":"%1$s","shopId":"%2$s","events":[],"things":[
+                 {"id":"%2$s","shopId":"%2$s","deviceId":"%1$s","kind":"shop","at":1796022000000,
+                  "changes":{"name":"New name"}}]}""".formatted(o.deviceId, o.shopId))
+                .post("/v1/sync/push").then().statusCode(200).body("rejected", empty());
+        client.refresh(o.refresh()).statusCode(200).body("shops.name", contains("New name"));
+    }
+
+    @Test
+    void anEndedSignInCannotGetAFreshTokenByCreatingAShop() {
+        AuthClient.Owner o = client.newOwner();
+        client.logout(o.refresh()).statusCode(204);
+        UUID shop = UUID.randomUUID();
+        Map<String, String> body = Map.of("shopId", shop.toString(), "shopName", "Second", "country", "GH");
+        given().auth().oauth2(o.access()).contentType(ContentType.JSON).body(body)
+                .post("/v1/shops").then().statusCode(401).body("error", equalTo("unauthorized"));
+        String again = client.login(o.phone, AuthClient.PIN, o.deviceId).statusCode(200).extract().path("accessToken");
+        given().auth().oauth2(again).contentType(ContentType.JSON).body(body)
+                .post("/v1/shops").then().statusCode(201);
+    }
+
+    @Test
     void ownerListsTheShopsPeopleAndTheirDevices() {
         StaffFixture s = StaffFixture.create(client);
         list(s.owner.access(), s.owner.shopId).statusCode(200)
