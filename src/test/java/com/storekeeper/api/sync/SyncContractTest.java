@@ -380,7 +380,7 @@ class SyncContractTest {
                 .put("paystackPayoutNetwork", "VOD");
         ObjectNode sale = Fixtures.record("events/transaction.json", shop);
         ((ObjectNode) sale.get("payload")).put("items_json",
-                "[{\"productId\":\"p1\",\"quantity\":2,\"unitPricePesewas\":1200,\"total_amount\":2400,\"cost_at_sale_pesewas\":900}]");
+                "[{\"productId\":\"p1\",\"quantityMilli\":2500,\"unit\":\"kg\",\"unitPricePesewas\":1200,\"total_amount\":3000,\"cost_at_sale_pesewas\":900}]");
         ObjectNode stockIn = Fixtures.record("events/stockEvent.json", shop);
         ((ObjectNode) stockIn.get("payload")).put("unitCostPesewas", 850);
         ObjectNode ack = Fixtures.record("events/attentionAck.json", shop);
@@ -413,7 +413,7 @@ class SyncContractTest {
         assertEquals(List.of(sale.get("id").asText(), stockIn.get("id").asText()), ids(salesPull.get("events")),
                 "attentionAck is not delivered to a salesperson");
         JsonNode salePayload = salesPull.get("events").get(0).get("payload");
-        assertEquals("[{\"productId\":\"p1\",\"quantity\":2,\"unitPricePesewas\":1200,\"total_amount\":2400}]",
+        assertEquals("[{\"productId\":\"p1\",\"quantityMilli\":2500,\"unit\":\"kg\",\"unitPricePesewas\":1200,\"total_amount\":3000}]",
                 salePayload.get("items_json").asText());
         assertFalse(salesPull.get("events").get(1).get("payload").has("unitCostPesewas"));
     }
@@ -586,7 +586,7 @@ class SyncContractTest {
     @Test
     void moneyMustBeWholePesewasEverywhereIncludingInsideItemsJson() {
         ObjectNode goodSale = saleWithLines(
-                "[{\"productId\":\"p1\",\"quantity\":2,\"unitPricePesewas\":1200,\"total_amount\":2400,\"cost_at_sale_pesewas\":null}]");
+                "[{\"productId\":\"p1\",\"quantityMilli\":2000,\"unit\":\"piece\",\"unitPricePesewas\":1200,\"total_amount\":2400,\"cost_at_sale_pesewas\":null}]");
         ObjectNode decimalTotal = Fixtures.record("events/transaction.json", shop);
         ((ObjectNode) decimalTotal.get("payload")).put("total_amount", 24.5);
         ObjectNode decimalLinePrice = saleWithLines("[{\"unitPricePesewas\":12.5,\"total_amount\":2400}]");
@@ -616,6 +616,51 @@ class SyncContractTest {
                 res.get("rejected").findValuesAsText("reason"));
         assertEquals(goodSale.get("payload").get("items_json"),
                 pullAll(owner).get("events").get(0).get("payload").get("items_json"), "items_json comes back as the same string");
+    }
+
+    static String itemLine(String quantityAndUnit) {
+        return "{\"productId\":\"p1\"," + quantityAndUnit + ",\"unitPricePesewas\":1200,\"total_amount\":1200}";
+    }
+
+    @Test
+    void itemLinesWithAWholeQuantityMilliAndAUnitAreAccepted() {
+        List<ObjectNode> good = new ArrayList<>();
+        for (String q : List.of("\"quantityMilli\":2500,\"unit\":\"kg\"", "\"quantityMilli\":333,\"unit\":\"litre\"",
+                "\"quantityMilli\":1000,\"unit\":\"piece\"", "\"quantityMilli\":1,\"unit\":\"kg\"",
+                "\"quantityMilli\":1000000000,\"unit\":\"piece\"")) {
+            good.add(saleWithLines("[" + itemLine(q) + "]"));
+        }
+        good.add(saleWithLines("[{\"name\":\"Other amount\",\"unitPricePesewas\":900,\"total_amount\":900}]"));
+        good.add(saleWithLines("[{\"productId\":null,\"name\":\"Other amount\",\"total_amount\":900}]"));
+        ObjectNode amountOnly = Fixtures.record("events/transaction.json", shop);
+        ((ObjectNode) amountOnly.get("payload")).remove("items_json");
+        good.add(amountOnly);
+
+        JsonNode res = push(Fixtures.batch(shop, deviceA, good, List.of()));
+        assertEquals(0, res.get("rejected").size(), res.toString());
+        assertEquals(good.size(), res.get("acceptedIds").size());
+    }
+
+    @Test
+    void itemLinesWithABadQuantityOrUnitAreRejected() {
+        List<ObjectNode> bad = new ArrayList<>();
+        for (String q : List.of("0", "-1", "2500.5", "2500.0", "\"2500\"", "null", "1000000001", "18446744073709551617")) {
+            bad.add(saleWithLines("[" + itemLine("\"quantityMilli\":" + q + ",\"unit\":\"kg\"") + "]"));
+        }
+        bad.add(saleWithLines("[" + itemLine("\"unit\":\"kg\"") + "]"));
+        bad.add(saleWithLines("[" + itemLine("\"quantity\":1,\"unit\":\"kg\"") + "]"));
+        bad.add(saleWithLines("[" + itemLine("\"quantityMilli\":1000") + "]"));
+        for (String unit : List.of("null", "\"\"", "5")) {
+            bad.add(saleWithLines("[" + itemLine("\"quantityMilli\":1000,\"unit\":" + unit) + "]"));
+        }
+        bad.add(saleWithLines("[" + itemLine("\"quantityMilli\":1000,\"unit\":\"kg\"") + ","
+                + itemLine("\"quantityMilli\":0,\"unit\":\"kg\"") + "]"));
+
+        JsonNode res = push(Fixtures.batch(shop, deviceA, bad, List.of()));
+        assertEquals(0, res.get("acceptedIds").size(), res.toString());
+        assertEquals(ids(Fixtures.JSON.valueToTree(bad)), ids(res.get("rejected")));
+        assertEquals(Collections.nCopies(bad.size(), "invalid_quantity"), res.get("rejected").findValuesAsText("reason"));
+        assertEquals(0, pullAll(owner).get("events").size(), "nothing of a rejected sale is stored");
     }
 
     @Test

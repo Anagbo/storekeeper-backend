@@ -66,12 +66,12 @@ class OwnerOnlyTest {
     @Test
     void costAtSaleIsRemovedFromEveryLineOfItemsJson() {
         ObjectNode payload = obj("{\"type\":\"sale\",\"total_amount\":3300,\"items_json\":"
-                + "\"[{\\\"productId\\\":\\\"p1\\\",\\\"quantity\\\":2,\\\"unitPricePesewas\\\":1200,\\\"total_amount\\\":2400,\\\"cost_at_sale_pesewas\\\":900},"
-                + "{\\\"name\\\":\\\"Other\\\",\\\"quantity\\\":1,\\\"unitPricePesewas\\\":900,\\\"total_amount\\\":900,\\\"cost_at_sale_pesewas\\\":null}]\"}");
+                + "\"[{\\\"productId\\\":\\\"p1\\\",\\\"quantityMilli\\\":2000,\\\"unitPricePesewas\\\":1200,\\\"total_amount\\\":2400,\\\"cost_at_sale_pesewas\\\":900},"
+                + "{\\\"name\\\":\\\"Other\\\",\\\"quantityMilli\\\":1000,\\\"unitPricePesewas\\\":900,\\\"total_amount\\\":900,\\\"cost_at_sale_pesewas\\\":null}]\"}");
         OwnerOnly.hideEventFields("transaction", payload);
         assertTrue(payload.get("items_json").isTextual(), "items_json stays a string");
-        assertEquals("[{\"productId\":\"p1\",\"quantity\":2,\"unitPricePesewas\":1200,\"total_amount\":2400},"
-                + "{\"name\":\"Other\",\"quantity\":1,\"unitPricePesewas\":900,\"total_amount\":900}]",
+        assertEquals("[{\"productId\":\"p1\",\"quantityMilli\":2000,\"unitPricePesewas\":1200,\"total_amount\":2400},"
+                + "{\"name\":\"Other\",\"quantityMilli\":1000,\"unitPricePesewas\":900,\"total_amount\":900}]",
                 payload.get("items_json").asText());
         assertEquals(3300, payload.get("total_amount").asInt());
         assertEquals("sale", payload.get("type").asText());
@@ -79,7 +79,7 @@ class OwnerOnlyTest {
 
     @Test
     void linesWithoutCostComeBackByteForByte() {
-        String lines = "[ {\"name\": \"Bread\", \"quantity\": 1} ]";
+        String lines = "[ {\"name\": \"Bread\", \"quantityMilli\": 1000} ]";
         assertSame(lines, OwnerOnly.hideLineFields(lines, Set.of("cost_at_sale_pesewas")));
         ObjectNode payload = obj("{\"items_json\":\"[]\"}");
         OwnerOnly.hideEventFields("transaction", payload);
