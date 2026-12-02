@@ -42,6 +42,10 @@ public final class PushRecords {
     public static final String FUTURE_TIME = "future_time";
     public static final String NON_INTEGER_MONEY = "non_integer_money";
     public static final String CONFLICT = "conflict";
+    public static final String INVALID_QUANTITY = "invalid_quantity";
+
+    /** The largest quantity of one item line, in thousandths of its unit. */
+    public static final long MAX_QUANTITY_MILLI = 1_000_000_000L;
 
     public record Event(UUID id, UUID shopId, UUID deviceId, UUID actorId, String type, int v,
             long createdAt, UUID reversalOf, ObjectNode payload) {
@@ -187,8 +191,26 @@ public final class PushRecords {
             if (!line.isObject()) {
                 throw new Rejected(INVALID);
             }
+            if (line.hasNonNull("productId")) {
+                checkQuantity(line);
+            }
         }
         return parsed;
+    }
+
+    /**
+     * An item line (one with a {@code productId}) needs {@code quantityMilli}, a JSON integer
+     * from 1 to {@link #MAX_QUANTITY_MILLI}, and a non-empty {@code unit}. Totals are not checked.
+     */
+    private static void checkQuantity(JsonNode line) {
+        JsonNode q = line.path("quantityMilli");
+        if (!q.isIntegralNumber() || !q.canConvertToLong() || q.asLong() < 1 || q.asLong() > MAX_QUANTITY_MILLI) {
+            throw new Rejected(INVALID_QUANTITY);
+        }
+        JsonNode unit = line.path("unit");
+        if (!unit.isTextual() || unit.asText().isEmpty()) {
+            throw new Rejected(INVALID_QUANTITY);
+        }
     }
 
     private static final ObjectMapper LINES = new ObjectMapper();
