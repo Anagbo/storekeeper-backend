@@ -63,6 +63,36 @@ public final class OwnerOnly {
         return !THING_KINDS.contains(kind);
     }
 
+    /** A change to an owner-only field; null counts too, because it would clear the owner's value. */
+    static boolean thingWritesOwnerOnly(String kind, ObjectNode changes) {
+        return thingFields(kind).stream().anyMatch(changes::has);
+    }
+
+    /**
+     * A value in an owner-only field, also inside {@code items_json}. Null is not a value: a
+     * salesperson's phone does not know the cost and sends {@code cost_at_sale_pesewas: null}.
+     */
+    static boolean eventWritesOwnerOnly(String type, ObjectNode payload) {
+        if (EVENT_FIELDS.getOrDefault(type, Set.of()).stream().anyMatch(payload::hasNonNull)) {
+            return true;
+        }
+        Set<String> lineFields = LINE_FIELDS.getOrDefault(type, Set.of());
+        JsonNode items = payload.get(ITEMS_JSON);
+        if (lineFields.isEmpty() || items == null || items.isNull()) {
+            return false;
+        }
+        try {
+            for (JsonNode line : JSON.readTree(items.asText())) {
+                if (lineFields.stream().anyMatch(line::hasNonNull)) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (JsonProcessingException e) {
+            return true; // not a readable list of lines: fail closed
+        }
+    }
+
     /** Removes owner-only fields from a thing's data and field clock, in place. */
     public static void hideThingFields(String kind, ObjectNode data, ObjectNode fieldClock) {
         data.remove(thingFields(kind));

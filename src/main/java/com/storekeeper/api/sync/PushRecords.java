@@ -100,6 +100,9 @@ public final class PushRecords {
             if (type.equals("signature")) {
                 checkSignature(payload);
             }
+            if (!RolePermissions.mayPushEvent(caller.role(), type, reversalOf, (ObjectNode) payload)) {
+                throw new Rejected(RolePermissions.OWNER_ONLY);
+            }
             return new Checked<>(rawId, new Event(id, shopId, deviceId, actorId, type, v.asInt(), createdAt,
                     reversalOf, (ObjectNode) payload), null);
         } catch (Rejected r) {
@@ -134,6 +137,9 @@ public final class PushRecords {
                 }
             }
             checkMoney(c);
+            if (!RolePermissions.mayPushThing(caller.role(), kind, c)) {
+                throw new Rejected(RolePermissions.OWNER_ONLY);
+            }
             return new Checked<>(rawId, new Thing(id, shopId, kind, deviceId, at, c), null);
         } catch (Rejected r) {
             return new Checked<>(rawId, null, r.reason);

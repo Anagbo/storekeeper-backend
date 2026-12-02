@@ -48,8 +48,26 @@ Response:
 ```json
 { "acceptedIds": ["uuid"], "rejected": [{ "id": "uuid", "reason": "conflict" }], "cursor": 123 }
 ```
-Reasons: `invalid`, `shop_not_allowed`, `shop_mismatch` (record shop is not the batch shop), `unknown_type`, `unknown_kind`, `future_time`, `non_integer_money`, `invalid_quantity`, `invalid_actor`, `conflict`.
+Reasons: `invalid`, `shop_not_allowed`, `shop_mismatch` (record shop is not the batch shop), `unknown_type`, `unknown_kind`, `future_time`, `non_integer_money`, `invalid_quantity`, `invalid_actor`, `owner_only` (see "What a salesperson may push"), `conflict`.
 `cursor` is the shop's latest seq after the batch. It is for information only: **the client never moves its pull cursor to the push cursor**, or records other devices pushed in between are skipped for good. Only a pull response moves the pull cursor.
+
+### What a salesperson may push
+An owner may push everything. A salesperson may push only what is in this table; anything else is rejected with `owner_only`. The list lives in `RolePermissions.java`.
+
+| Record | Salesperson |
+|---|---|
+| transaction `sale`, `installment_sale`, `installment_addon` | yes, if no amount is negative |
+| transaction `income`, `payment` (debt payments) | yes, if the amount is not negative and `signedAmountPesewas` is not positive |
+| `reminder`, `signature` | yes |
+| `stockEvent` kind `in` (Stock arrived) | yes, if `signedQuantityMilli` is above 0 and there is no cost |
+| thing `customer`, `debt` | yes, except deleting (`deletedAt` set) |
+| transaction `expense` (money spent, stock on credit), `supplier_payment` | no |
+| transaction `manual_debt`, `debt_adjustment`, `income_reversal` | no |
+| `stockEvent` kind `count`, `adjust` | no |
+| `attentionAck` | no |
+| thing `product` (prices and everything else), `supplier`, `shop` | no |
+| any event with `reversalOf`, `reversalOfTransactionId` or `reversalOfCollectionId` set | no |
+| any owner-only field (listed under Pull) | no. In an event `null` is fine: a salesperson's sale line may carry `cost_at_sale_pesewas: null`. In a thing change even `null` is refused, because it would clear the owner's value |
 
 ## Pull: `GET /v1/sync/pull?shopId=&since=0&limit=500`
 ```json
