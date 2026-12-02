@@ -79,6 +79,6 @@ An owner may push everything. A salesperson may push only what is in this table;
   "hasMore": false
 }
 ```
-Both lists are in `seq` order, and tombstones are included. Store `cursor` per shop and pass it as `since` next time; keep pulling while `hasMore` is true. Never set it from a push response.
+Both lists are in `seq` order, and tombstones are included. Store `cursor` per shop and pass it as `since` next time; keep pulling while `hasMore` is true. Never set it from a push response. A successful push or pull updates the device's last seen time (the device in the token), at most once every 5 minutes.
 
 A `salesperson` pull hides owner-only data (the list lives in `OwnerOnly.java`): product `cost_price_pesewas` (and `costPricePesewas`); `cost_at_sale_pesewas` in every line of a transaction's `items_json` (the string is parsed, the key removed, and re-serialised; lines without it come back unchanged); stockEvent `unitCostPesewas`; shop `paystackPayoutNumber` and `paystackPayoutNetwork`. `attentionAck` events are not delivered at all, but the cursor still moves past them. The shop's `momoReceivingNumber` and `momoReceivingNetwork` stay visible. So a salesperson's own sale lines come back without cost; the owner's device estimates profit for such lines from the product's cost.

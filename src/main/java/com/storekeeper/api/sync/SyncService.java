@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.storekeeper.api.access.Caller;
+import com.storekeeper.api.auth.AuthClock;
 import com.storekeeper.api.sync.PushRecords.Checked;
 import com.storekeeper.api.sync.PushRecords.Event;
 import com.storekeeper.api.sync.PushRecords.Thing;
@@ -131,6 +132,7 @@ public class SyncService {
                     }
                 }
             }
+            SyncAccess.seen(c, caller, clock.now());
         } catch (SQLException | JsonProcessingException e) {
             throw new IllegalStateException("pull failed", e);
         }
@@ -151,6 +153,9 @@ public class SyncService {
 
     @Inject
     MeterRegistry metrics;
+
+    @Inject
+    AuthClock clock;
 
     /** Dev only: reject every pushed record and store nothing. Off unless the owner turns it on by hand. */
     @ConfigProperty(name = "storekeeper.dev.reject-pushed-records", defaultValue = "false")
@@ -178,7 +183,9 @@ public class SyncService {
                 String reason = !t.ok() ? t.reason() : rejectPushedRecords ? DEV_FORCED_REJECTION : applyThing(c, t.record());
                 record(t.id(), reason, accepted, rejected);
             }
-            return new PushResult(accepted, rejected, cursor(c, shopId));
+            PushResult result = new PushResult(accepted, rejected, cursor(c, shopId));
+            SyncAccess.seen(c, caller, clock.now());
+            return result;
         } catch (SQLException e) {
             throw new IllegalStateException("push failed", e);
         }

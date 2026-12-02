@@ -6,6 +6,10 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.UUID;
 
 /**
@@ -14,7 +18,22 @@ import java.util.UUID;
  */
 final class SyncAccess {
 
+    /** A device's last seen time is written at most once in this long. */
+    static final Duration SEEN_EVERY = Duration.ofMinutes(5);
+
     private SyncAccess() {
+    }
+
+    /** Notes that the caller's device (from the token) synced, unless it was noted in the last {@link #SEEN_EVERY}. */
+    static void seen(Connection c, Caller caller, Instant now) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement("""
+                UPDATE device SET last_seen_at = ?
+                WHERE id = ? AND (last_seen_at IS NULL OR last_seen_at <= ?)""")) {
+            ps.setObject(1, OffsetDateTime.ofInstant(now, ZoneOffset.UTC));
+            ps.setObject(2, caller.deviceId());
+            ps.setObject(3, OffsetDateTime.ofInstant(now.minus(SEEN_EVERY), ZoneOffset.UTC));
+            ps.executeUpdate();
+        }
     }
 
     /**

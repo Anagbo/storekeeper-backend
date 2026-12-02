@@ -227,7 +227,7 @@ No request body. Each item (every field always present; `null` where shown):
 | `id` | string | the device id |
 | `name` | string | the latest `deviceName` sent |
 | `registeredAt` | integer | |
-| `lastSeenAt` | integer or null | set at registration, so always an integer in practice |
+| `lastSeenAt` | integer or null | set at registration, so always an integer in practice. Moves at sign-in, at refresh, and on a successful push or pull (at most once every 5 minutes) |
 | `revokedAt` | integer or null | set only when the device is blocked |
 | `users` | object[] | latest sign-in first: `userId` string, `userName` string, `role` string (`owner` if the user owns any shop), `lastLoginAt` integer |
 
