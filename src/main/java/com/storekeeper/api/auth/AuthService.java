@@ -71,6 +71,7 @@ public class AuthService {
         String phone = phone(r.phone());
         String pin = pin(r.pin(), "pin");
         String name = text(r.name(), "name");
+        UUID userId = canonicalUuid(r.userId(), "userId");
         UUID shopId = uuid(r.shopId(), "shopId");
         String shopName = text(r.shopName(), "shopName");
         String country = country(r.country());
@@ -79,16 +80,20 @@ public class AuthService {
         Instant now = clock.now();
         try (Connection c = dataSource.getConnection()) {
             requireUsableDevice(c, deviceId);
-            UUID userId = UUID.randomUUID();
+            // The phone's own id becomes the user id, so records made before sign-up carry it already.
             if (Sql.update(c, """
                     INSERT INTO app_user (id, phone, pin_hash, name, created_at) VALUES (?, ?, ?, ?, ?)
-                    ON CONFLICT (phone) DO NOTHING""", userId, phone, SecretHash.hash(pin), name, now) == 0
-                    || Sql.update(c, """
-                            INSERT INTO shop (id, name, country, created_at) VALUES (?, ?, ?, ?)
-                            ON CONFLICT (id) DO NOTHING""", shopId, shopName, country, now) == 0) {
+                    ON CONFLICT DO NOTHING""", userId, phone, SecretHash.hash(pin), name, now) == 0) {
+                boolean phoneTaken = Sql.one(c, "SELECT 1 FROM app_user WHERE phone = ?", rs -> 1, phone) != null;
                 LOG.infof("registration refused for phone %s", Phones.mask(phone));
-                // Nothing kept: the user row (if any) is rolled back with the transaction.
-                throw new RegistrationRefused();
+                throw new RegistrationRefused(phoneTaken ? "registration_failed" : "user_id_taken");
+            }
+            if (Sql.update(c, """
+                    INSERT INTO shop (id, name, country, created_at) VALUES (?, ?, ?, ?)
+                    ON CONFLICT (id) DO NOTHING""", shopId, shopName, country, now) == 0) {
+                LOG.infof("registration refused for phone %s", Phones.mask(phone));
+                // Nothing kept: the user row is rolled back with the transaction.
+                throw new RegistrationRefused("registration_failed");
             }
             Sql.update(c, "INSERT INTO membership (user_id, shop_id, role, created_at) VALUES (?, ?, 'owner', ?)",
                     userId, shopId, now);
@@ -103,14 +108,15 @@ public class AuthService {
     }
 
     /**
-     * Same answer for a phone or a shop id that already exists. Not an {@link AuthFailure},
-     * so the transaction rolls back and a half-made registration is not kept.
+     * Same answer for a phone or a shop id that already exists ({@code registration_failed});
+     * {@code user_id_taken} for a user id that does. Not an {@link AuthFailure}, so the
+     * transaction rolls back and a half-made registration is not kept.
      */
     static final class RegistrationRefused extends jakarta.ws.rs.WebApplicationException {
-        RegistrationRefused() {
-            super("registration_failed", jakarta.ws.rs.core.Response.status(409)
+        RegistrationRefused(String code) {
+            super(code, jakarta.ws.rs.core.Response.status(409)
                     .type(jakarta.ws.rs.core.MediaType.APPLICATION_JSON)
-                    .entity(java.util.Map.of("error", "registration_failed")).build());
+                    .entity(java.util.Map.of("error", code)).build());
         }
     }
 
@@ -748,6 +754,15 @@ public class AuthService {
         } catch (IllegalArgumentException e) {
             throw AuthFailure.invalid(field);
         }
+    }
+
+    /** Like {@link #uuid}, but only the full 36-character form ({@code UUID.fromString} also takes "1-1-1-1-1"). */
+    static UUID canonicalUuid(String raw, String field) {
+        UUID id = uuid(raw, field);
+        if (!id.toString().equalsIgnoreCase(raw)) {
+            throw AuthFailure.invalid(field);
+        }
+        return id;
     }
 
     static String country(String raw) {

@@ -76,6 +76,7 @@ Codes the client must handle:
 | `not_found` | 404 | reset-pin: the user is not a salesperson of that shop; revoke: no user of the owner's shops is on that device |
 | `shop_not_registered` | 404 | `POST /v1/sync/push` for a shop that was never registered |
 | `registration_failed` | 409 | register-shop: the phone or the `shopId` already exists |
+| `user_id_taken` | 409 | register-shop: a user already has that `userId` |
 | `shop_exists` | 409 | `POST /shops`: the `shopId` already exists |
 | `phone_in_use` | 409 | staff create: the phone already belongs to a user |
 | `too_many_attempts` | 429 | rate limit (per IP or per phone); counted before the fields are checked, so an invalid request counts too |
@@ -88,7 +89,7 @@ Codes the client must handle:
 | `accessExpiresAt` | integer | always | epoch ms |
 | `refreshToken` | string | always | opaque, 43 characters base64url |
 | `refreshExpiresAt` | integer | always | epoch ms; idle expiry, capped by the absolute one |
-| `userId` | string | always | UUID (made by the server, v4) |
+| `userId` | string | always | UUID. An owner's is the `userId` sent at register-shop; a salesperson's is made by the server |
 | `role` | string | always | `owner` or `salesperson` |
 | `shopIds` | string[] | always | sorted |
 | `deviceId` | string | always | as sent |
@@ -102,13 +103,14 @@ Codes the client must handle:
 | `phone` | string | yes | `+` and 8 to 15 digits after removing spaces, `-`, `(`, `)`, `.` |
 | `pin` | string | yes | 6 digits |
 | `name` | string | yes | the owner's name, 1 to 100 characters, trimmed |
+| `userId` | string | yes | full UUID (36 characters), the phone's own id (`actorId` on its records); becomes the owner's user id |
 | `shopId` | string | yes | UUID, made on the device |
 | `shopName` | string | yes | 1 to 100 characters |
 | `country` | string | yes | 2 letters, upper-cased by the server |
 | `deviceId` | string | yes | UUID |
 | `deviceName` | string | yes | 1 to 100 characters |
 
-Errors: `400 invalid_phone|invalid_pin|invalid_name|invalid_shopId|invalid_shopName|invalid_country|invalid_deviceId|invalid_deviceName|invalid_body`, `403 device_revoked`, `409 registration_failed`, `429 too_many_attempts`.
+Errors: `400 invalid_phone|invalid_pin|invalid_name|invalid_userId|invalid_shopId|invalid_shopName|invalid_country|invalid_deviceId|invalid_deviceName|invalid_body`, `403 device_revoked`, `409 registration_failed`, `409 user_id_taken`, `429 too_many_attempts`.
 
 ### `POST /v1/auth/login` (no bearer) → `200` Session
 

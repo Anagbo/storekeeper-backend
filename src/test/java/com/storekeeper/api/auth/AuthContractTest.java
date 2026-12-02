@@ -48,6 +48,19 @@ class AuthContractTest {
         ObjectNode f = load("register-shop.json");
         ObjectNode req = request(f, AuthApi.RegisterShop.class);
         req.put("phone", AuthClient.newPhone());
+        req.put("userId", UUID.randomUUID().toString());
+        req.put("shopId", UUID.randomUUID().toString());
+        req.put("deviceId", UUID.randomUUID().toString());
+        check(f, call(f, null, req, Map.of()));
+    }
+
+    @Test
+    void userIdTaken() {
+        AuthClient.Owner o = client.newOwner();
+        ObjectNode f = load("errors/user_id_taken.json");
+        ObjectNode req = request(f, AuthApi.RegisterShop.class);
+        req.put("phone", AuthClient.newPhone());
+        req.put("userId", (String) o.session.get("userId"));
         req.put("shopId", UUID.randomUUID().toString());
         req.put("deviceId", UUID.randomUUID().toString());
         check(f, call(f, null, req, Map.of()));

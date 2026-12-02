@@ -14,8 +14,9 @@ public final class AuthApi {
     private AuthApi() {
     }
 
-    public record RegisterShop(String phone, String pin, String name, String shopId, String shopName, String country,
-            String deviceId, String deviceName) {
+    /** {@code userId} is the id the phone already puts on its records as {@code actorId}. */
+    public record RegisterShop(String phone, String pin, String name, String userId, String shopId, String shopName,
+            String country, String deviceId, String deviceName) {
         @Override
         public String toString() {
             return "RegisterShop" + HIDDEN;

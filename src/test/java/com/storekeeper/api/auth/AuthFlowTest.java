@@ -53,6 +53,31 @@ class AuthFlowTest {
     }
 
     @Test
+    void thePhonesIdBecomesTheOwnersUserId() {
+        String phone = AuthClient.newPhone();
+        String phoneId = UUID.randomUUID().toString();
+        UUID device = UUID.randomUUID();
+        client.register(phone, AuthClient.PIN, phoneId, UUID.randomUUID(), device)
+                .statusCode(201).body("userId", equalTo(phoneId));
+        client.login(phone, AuthClient.PIN, device).statusCode(200).body("userId", equalTo(phoneId));
+    }
+
+    @Test
+    void aBadOrTakenUserIdIsRefusedAndKeepsNothing() {
+        AuthClient.Owner o = client.newOwner();
+        String phone = AuthClient.newPhone();
+        UUID shop = UUID.randomUUID();
+        for (String bad : java.util.List.of("", "not-an-id", "1-1-1-1-1")) {
+            client.register(phone, AuthClient.PIN, bad, shop, UUID.randomUUID())
+                    .statusCode(400).body("error", equalTo("invalid_userId"));
+        }
+        client.register(phone, AuthClient.PIN, (String) o.session.get("userId"), shop, UUID.randomUUID())
+                .statusCode(409).body("error", equalTo("user_id_taken"));
+        client.register(phone, AuthClient.PIN, UUID.randomUUID().toString(), shop, UUID.randomUUID())
+                .statusCode(201);
+    }
+
+    @Test
     void existingPhoneOrShopGetsTheSameGenericError() {
         AuthClient.Owner o = client.newOwner();
         client.register(o.phone, AuthClient.PIN, UUID.randomUUID(), UUID.randomUUID())

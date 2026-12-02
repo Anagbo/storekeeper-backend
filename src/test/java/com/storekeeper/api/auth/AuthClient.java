@@ -30,7 +30,12 @@ final class AuthClient {
     }
 
     ValidatableResponse register(String phone, String pin, UUID shopId, UUID deviceId) {
-        return post("/v1/auth/register-shop", Map.of("phone", phone, "pin", pin, "name", "Ama",
+        return register(phone, pin, UUID.randomUUID().toString(), shopId, deviceId);
+    }
+
+    /** Signs up with {@code userId} as the id the phone made. */
+    ValidatableResponse register(String phone, String pin, String userId, UUID shopId, UUID deviceId) {
+        return post("/v1/auth/register-shop", Map.of("phone", phone, "pin", pin, "name", "Ama", "userId", userId,
                 "shopId", shopId.toString(), "shopName", "Ama Provisions", "country", "GH",
                 "deviceId", deviceId.toString(), "deviceName", "Ama's phone"));
     }
