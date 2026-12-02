@@ -23,6 +23,7 @@ ones before pushing.
 
 ## Rules
 - Money is integer minor units (pesewas). Every field whose name ends in `Pesewas` or `_pesewas`, plus `total_amount` and `installmentAmount`, must be an integer or null, at any depth, including in every line inside `items_json`. Otherwise the record is rejected (`non_integer_money`). An `items_json` that is not a string holding a JSON array of objects is `invalid`.
+- Item lines (a line in `items_json` whose `productId` is not null) need `quantityMilli`, a JSON integer from 1 to 1,000,000,000 (thousandths of the unit: 2.5 kg is `2500`), and `unit`, a non-empty string. Otherwise the record is rejected (`invalid_quantity`). Lines without a `productId`, such as "Other amount", are not checked. The server does not recompute or compare totals (decision 2 Dec 2026): the app works them out.
 - Times (`createdAt`, `updatedAt`, `deletedAt`, a debt's `planStartedAt`, a thing change's `at`, field-clock `t`, pulled `receivedAt`) are epoch milliseconds in device time, as JSON integers (`1796025600000`). An ISO string, a decimal or a value before 2020 (seconds sent by mistake) is `invalid`. Not more than one day (86 400 000 ms) ahead of the server, else `future_time`.
 - **Device-only data is never expected.** The customer's Ghana Card number and the drawn signature strokes stay on the device and are not part of any record. If a record arrives carrying a field named like them (a name containing `ghanaCard` or `stroke`, any case or separator, at any depth), the server strips it, counts it in `sync.push.cache.stripped` (field tag `ghanaCardNumber` or `signatureStrokes`) and keeps the record. A `signature` event with strokes is the exception: it is `invalid` (see below).
 - Ids are UUIDs (v7) made on the device. JSON is camelCase except the names in decision 2.
@@ -43,7 +44,7 @@ Response:
 ```json
 { "acceptedIds": ["uuid"], "rejected": [{ "id": "uuid", "reason": "conflict" }], "cursor": 123 }
 ```
-Reasons: `invalid`, `shop_not_allowed`, `shop_mismatch` (record shop is not the batch shop), `unknown_type`, `unknown_kind`, `future_time`, `non_integer_money`, `conflict`.
+Reasons: `invalid`, `shop_not_allowed`, `shop_mismatch` (record shop is not the batch shop), `unknown_type`, `unknown_kind`, `future_time`, `non_integer_money`, `invalid_quantity`, `conflict`.
 `cursor` is the shop's latest seq after the batch. It is for information only: **the client never moves its pull cursor to the push cursor**, or records other devices pushed in between are skipped for good. Only a pull response moves the pull cursor.
 
 ## Pull: `GET /v1/sync/pull?shopId=&since=0&limit=500`
