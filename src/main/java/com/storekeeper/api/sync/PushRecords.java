@@ -43,6 +43,7 @@ public final class PushRecords {
     public static final String NON_INTEGER_MONEY = "non_integer_money";
     public static final String CONFLICT = "conflict";
     public static final String INVALID_QUANTITY = "invalid_quantity";
+    public static final String INVALID_ACTOR = "invalid_actor";
 
     /** The largest quantity of one item line, in thousandths of its unit. */
     public static final long MAX_QUANTITY_MILLI = 1_000_000_000L;
@@ -79,7 +80,7 @@ public final class PushRecords {
             UUID id = uuid(n, "id");
             UUID shopId = shop(n, batchShop, caller);
             UUID deviceId = uuid(n, "deviceId");
-            UUID actorId = uuid(n, "actorId");
+            UUID actorId = actor(n, caller);
             String type = text(n, "type");
             if (!SyncTypes.isEventType(type)) {
                 throw new Rejected(UNKNOWN_TYPE);
@@ -112,6 +113,9 @@ public final class PushRecords {
             UUID id = uuid(n, "id");
             UUID shopId = shop(n, batchShop, caller);
             String deviceId = uuid(n, "deviceId").toString();
+            if (n.hasNonNull("actorId")) { // a thing change need not name who made it
+                actor(n, caller);
+            }
             String kind = text(n, "kind");
             if (!SyncTypes.isThingKind(kind)) {
                 throw new Rejected(UNKNOWN_KIND);
@@ -272,6 +276,15 @@ public final class PushRecords {
             throw new Rejected(SHOP_MISMATCH);
         }
         return shopId;
+    }
+
+    /** The record's {@code actorId}, which must be the signed-in user. */
+    private static UUID actor(JsonNode n, Caller caller) {
+        UUID actorId = uuid(n, "actorId");
+        if (!actorId.equals(caller.userId())) {
+            throw new Rejected(INVALID_ACTOR);
+        }
+        return actorId;
     }
 
     private static long notAhead(long t, Instant now) {

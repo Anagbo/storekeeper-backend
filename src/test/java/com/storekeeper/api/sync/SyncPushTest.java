@@ -30,7 +30,7 @@ class SyncPushTest {
         return """
                 {"id":"%s","shopId":"%s","deviceId":"%s","actorId":"%s","type":"%s","v":1,
                  "createdAt":1796025600000,"payload":{"amountPesewas":%s}}"""
-                .formatted(id, shop, device, device, type, money);
+                .formatted(id, shop, device, TestTokens.OWNER, type, money);
     }
 
     @Test

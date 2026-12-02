@@ -37,7 +37,7 @@ ones before pushing.
 ```
 At most 200 records and 256 KB (after gzip) per batch, otherwise 413. A missing or invalid token is 401 `{"error": "unauthorized"}`; a `shopId` not in the token is 403 `{"error": "forbidden"}`. A shop that was never registered (`POST /v1/auth/register-shop` or `POST /v1/shops`) is 404 `{"error": "shop_not_registered"}` for the whole batch: a push never creates a shop.
 
-Event: `{ id, shopId, deviceId, actorId, type, v, createdAt, reversalOf, payload: {...} }`. Immutable. A repeat with identical content is accepted. Different content under an existing id is rejected (`conflict`).
+Event: `{ id, shopId, deviceId, actorId, type, v, createdAt, reversalOf, payload: {...} }`. `actorId` must be the signed-in user's id, else the record is rejected (`invalid_actor`); a thing change need not carry one, but if it does the same rule applies. Records made before sign-up pass because the phone's id becomes the user id (decision 6). Immutable. A repeat with identical content is accepted. Different content under an existing id is rejected (`conflict`).
 
 A `signature` payload is `{ targetType, targetId, method, source }`: `targetType` is `transaction` or `debt` and `targetId` is that record's id. It never holds the drawn strokes or any image; a payload with a field named like them (`strokes`, `image…`, `…png`, `…svg`, `dataUrl`, at any depth) or a `data:` URL value is `invalid`. See `events/signature.json`.
 
@@ -47,7 +47,7 @@ Response:
 ```json
 { "acceptedIds": ["uuid"], "rejected": [{ "id": "uuid", "reason": "conflict" }], "cursor": 123 }
 ```
-Reasons: `invalid`, `shop_not_allowed`, `shop_mismatch` (record shop is not the batch shop), `unknown_type`, `unknown_kind`, `future_time`, `non_integer_money`, `invalid_quantity`, `conflict`.
+Reasons: `invalid`, `shop_not_allowed`, `shop_mismatch` (record shop is not the batch shop), `unknown_type`, `unknown_kind`, `future_time`, `non_integer_money`, `invalid_quantity`, `invalid_actor`, `conflict`.
 `cursor` is the shop's latest seq after the batch. It is for information only: **the client never moves its pull cursor to the push cursor**, or records other devices pushed in between are skipped for good. Only a pull response moves the pull cursor.
 
 ## Pull: `GET /v1/sync/pull?shopId=&since=0&limit=500`

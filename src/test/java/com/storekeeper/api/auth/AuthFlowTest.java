@@ -17,13 +17,13 @@ class AuthFlowTest {
 
     final AuthClient client = new AuthClient();
 
-    static String pushOne(UUID shop, UUID device) {
+    static String pushOne(UUID shop, UUID device, UUID actor) {
         UUID e = UUID.randomUUID();
         return """
                 {"deviceId":"%s","batchId":"%s","shopId":"%s","things":[],"events":[
                  {"id":"%s","shopId":"%s","deviceId":"%s","actorId":"%s","type":"payment","v":1,
                   "createdAt":1796025600000,"payload":{"amountPesewas":500}}]}"""
-                .formatted(device, UUID.randomUUID(), shop, e, shop, device, device);
+                .formatted(device, UUID.randomUUID(), shop, e, shop, device, actor);
     }
 
     @Test
@@ -31,7 +31,9 @@ class AuthFlowTest {
         String phone = AuthClient.newPhone();
         UUID shop = UUID.randomUUID();
         UUID device = UUID.randomUUID();
-        client.register(phone, AuthClient.PIN, shop, device)
+        UUID phoneId = UUID.randomUUID();
+        String madeBeforeSignUp = pushOne(shop, device, phoneId);
+        client.register(phone, AuthClient.PIN, phoneId.toString(), shop, device)
                 .statusCode(201)
                 .body("role", equalTo("owner"))
                 .body("shopIds", contains(shop.toString()))
@@ -47,9 +49,13 @@ class AuthFlowTest {
                 .extract().path("accessToken");
 
         given().auth().oauth2(access).contentType(ContentType.JSON)
-                .body(pushOne(shop, second))
+                .body(madeBeforeSignUp)
                 .post("/v1/sync/push")
-                .then().statusCode(200);
+                .then().statusCode(200).body("acceptedIds.size()", equalTo(1));
+        given().auth().oauth2(access).contentType(ContentType.JSON)
+                .body(pushOne(shop, second, UUID.randomUUID()))
+                .post("/v1/sync/push")
+                .then().statusCode(200).body("rejected.reason", contains("invalid_actor"));
     }
 
     @Test

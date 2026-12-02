@@ -24,11 +24,14 @@ import java.util.UUID;
  */
 public final class TestTokens {
 
+    /** The user behind {@link #owner}: the {@code actorId} of every fixture in contract/. */
+    public static final UUID OWNER = UUID.fromString("0193a8c0-0000-7000-8000-0000000000c1");
+
     private TestTokens() {
     }
 
     public static String owner(UUID... shopIds) {
-        return token(UUID.randomUUID(), Role.OWNER, shopIds);
+        return token(OWNER, Role.OWNER, shopIds);
     }
 
     public static String salesperson(UUID... shopIds) {

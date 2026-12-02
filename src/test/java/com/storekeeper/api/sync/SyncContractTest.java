@@ -349,6 +349,25 @@ class SyncContractTest {
     // ---- access and role filter ----------------------------------------------------
 
     @Test
+    void recordsMadeBySomeoneElseAreRejected() {
+        String stranger = UUID.randomUUID().toString();
+        ObjectNode mine = Fixtures.record("events/payment.json", shop);
+        ObjectNode theirs = Fixtures.record("events/payment.json", shop);
+        theirs.put("actorId", stranger);
+        ObjectNode noThingActor = Fixtures.record("things/customer.json", shop);
+        ObjectNode myThing = Fixtures.record("things/customer.json", shop);
+        myThing.put("actorId", TestTokens.OWNER.toString());
+        ObjectNode theirThing = Fixtures.record("things/customer.json", shop);
+        theirThing.put("actorId", stranger);
+        JsonNode res = push(Fixtures.batch(shop, deviceA, List.of(mine, theirs),
+                List.of(noThingActor, myThing, theirThing)));
+        assertEquals(List.of(mine.get("id").asText(), noThingActor.get("id").asText(), myThing.get("id").asText()),
+                ids(res.get("acceptedIds")));
+        assertEquals(List.of(theirs.get("id").asText(), theirThing.get("id").asText()), ids(res.get("rejected")));
+        assertEquals(List.of("invalid_actor", "invalid_actor"), res.get("rejected").findValuesAsText("reason"));
+    }
+
+    @Test
     void recordsForAShopNotInTheTokenAreRejected() {
         UUID other = UUID.randomUUID();
         ObjectNode foreign = Fixtures.record("events/payment.json", other);

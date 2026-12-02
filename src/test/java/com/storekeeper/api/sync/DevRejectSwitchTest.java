@@ -45,7 +45,7 @@ class DevRejectSwitchTest {
                 {"deviceId":"%s","batchId":"%s","shopId":"%s","things":[],"events":[
                  {"id":"%s","shopId":"%s","deviceId":"%s","actorId":"%s","type":"payment","v":1,
                   "createdAt":1796025600000,"payload":{"amountPesewas":500}}]}"""
-                .formatted(device, UUID.randomUUID(), shop, id, shop, device, device);
+                .formatted(device, UUID.randomUUID(), shop, id, shop, device, TestTokens.OWNER);
         return given().auth().oauth2(TestTokens.owner(shop)).contentType(ContentType.JSON)
                 .body(body).post("/v1/sync/push");
     }
