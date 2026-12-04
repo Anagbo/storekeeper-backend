@@ -115,13 +115,15 @@ public final class AuthApi {
     }
 
     /**
-     * Tokens for one device. {@code recoveryCode} only after registration and recovery: show it once.
+     * Tokens for one device. {@code name} is the account's display name.
+     * {@code recoveryCode} only after registration and recovery: show it once.
      * {@code needsRecoveryCode} only for an owner: true when they have no usable code (after a
      * support reset), so the app prompts them to make one.
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Session(String accessToken, long accessExpiresAt, String refreshToken, long refreshExpiresAt,
-            String userId, String role, List<String> shopIds, List<Shop> shops, String deviceId, String recoveryCode,
+            String userId, String name, String role, List<String> shopIds, List<Shop> shops, String deviceId,
+            String recoveryCode,
             Boolean needsRecoveryCode) {
         @Override
         public String toString() {

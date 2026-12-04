@@ -15,6 +15,7 @@
     "refreshToken": "Zt8bN2qW5eR1yU7iO3pA9sD4fG6hJ0kL2zX5cV8bN1m",
     "refreshExpiresAt": 1798617600000,
     "userId": "5f0c2d7e-8a41-4b6e-9c3a-1e2f4d6b8a90",
+    "name": "Ama Mensah",
     "role": "owner",
     "shopIds": ["0193a8c0-0000-7000-8000-0000000000a1"],
     "shops": [{ "id": "0193a8c0-0000-7000-8000-0000000000a1", "name": "Ama's Provisions", "role": "owner" }],

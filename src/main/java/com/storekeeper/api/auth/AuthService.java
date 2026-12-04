@@ -412,8 +412,9 @@ public class AuthService {
         Boolean needsCode = access.role() != Role.OWNER ? null
                 : recoveryCode == null && Sql.one(c, "SELECT 1 FROM recovery_code WHERE user_id = ? AND used_at IS NULL",
                         rs -> 1, userId) == null;
+        String name = Sql.one(c, "SELECT name FROM app_user WHERE id = ?", rs -> rs.getString(1), userId);
         return new Session(jwt.token(), jwt.expiresAt().toEpochMilli(), raw, expires.toEpochMilli(),
-                userId.toString(), access.role().claim(), access.shopIdTexts(), access.shops(),
+                userId.toString(), name, access.role().claim(), access.shopIdTexts(), access.shops(),
                 deviceId.toString(), recoveryCode, needsCode);
     }
 

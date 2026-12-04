@@ -16,6 +16,7 @@
     "refreshToken": "Pb7nM2xK9vC4zQ1wE8rT5yU3iO6pA0sD2fG7hJ4kL9z",
     "refreshExpiresAt": 1797235200000,
     "userId": "8c3e9b1a-4d2f-47a6-b5e0-92c17f3d6e41",
+    "name": "Kofi Boateng",
     "role": "salesperson",
     "shopIds": ["0193a8c0-0000-7000-8000-0000000000a1"],
     "shops": [{ "id": "0193a8c0-0000-7000-8000-0000000000a1", "name": "Ama's Provisions", "role": "salesperson" }],

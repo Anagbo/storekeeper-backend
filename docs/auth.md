@@ -93,6 +93,7 @@ Codes the client must handle:
 | `refreshToken` | string | always | opaque, 43 characters base64url |
 | `refreshExpiresAt` | integer | always | epoch ms; idle expiry, capped by the absolute one |
 | `userId` | string | always | UUID. An owner's is the `userId` sent at register-shop; a salesperson's is made by the server |
+| `name` | string | always | the account's display name: an owner's from register-shop, a salesperson's as the owner typed it |
 | `role` | string | always | `owner` or `salesperson` |
 | `shopIds` | string[] | always | sorted |
 | `shops` | object[] | always | the same shops in the same order: `id`, `name`, `role` (strings). The name is the one synced from the phones, else the one given at registration |
