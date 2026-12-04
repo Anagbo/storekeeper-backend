@@ -456,7 +456,10 @@ public class AuthService {
         }
     }
 
-    /** Creates a salesperson for one shop with a temp PIN that must be changed at first sign-in. */
+    /**
+     * Creates a salesperson for one shop with a temp PIN that must be changed at first sign-in. The
+     * phone of a salesperson this owner removed brings that account back (see {@link #reinstate}).
+     */
     @Transactional
     public UUID addStaff(UUID ownerId, UUID shopId, AuthApi.NewStaff r) {
         String name = text(r.name(), "name");
@@ -466,20 +469,50 @@ public class AuthService {
         try (Connection c = dataSource.getConnection()) {
             requireOwnerOf(c, ownerId, shopId);
             UUID userId = UUID.randomUUID();
-            // A phone that has an account, an owner's included, is refused: one account, one role.
-            if (Sql.update(c, """
+            boolean created = Sql.update(c, """
                     INSERT INTO app_user (id, phone, pin_hash, name, created_at, must_change_pin, role)
                     VALUES (?, ?, ?, ?, ?, true, 'salesperson') ON CONFLICT (phone) DO NOTHING""",
-                    userId, phone, SecretHash.hash(tempPin), name, now) == 0) {
-                throw new AuthFailure(409, "phone_in_use");
+                    userId, phone, SecretHash.hash(tempPin), name, now) == 1;
+            if (!created) {
+                userId = reinstate(c, ownerId, phone, name, tempPin);
             }
             Sql.update(c, "INSERT INTO membership (user_id, shop_id, role, created_at) VALUES (?, ?, 'salesperson', ?)",
                     userId, shopId, now);
-            LOG.infof("owner %s added salesperson %s (phone %s) to shop %s", ownerId, userId, Phones.mask(phone), shopId);
+            LOG.infof("owner %s %s salesperson %s (phone %s) to shop %s", ownerId, created ? "added" : "added back",
+                    userId, Phones.mask(phone), shopId);
             return userId;
         } catch (SQLException e) {
             throw new IllegalStateException("add staff failed", e);
         }
+    }
+
+    /**
+     * Readies the account behind a taken phone to join a shop again: only a salesperson with no shop
+     * now, whom this owner removed. Anything else is 409 {@code phone_in_use}. The account keeps its
+     * id, gets the new name and temp PIN, and the devices their removal blocked work again. Refresh
+     * tokens revoked by the removal stay revoked.
+     */
+    private UUID reinstate(Connection c, UUID ownerId, String phone, String name, String tempPin)
+            throws SQLException {
+        // Locks the user row, so two adds at once cannot both bring them back.
+        User user = lockUser(c, phone);
+        if (user == null || Sql.one(c, """
+                SELECT 1 FROM staff_removal r
+                JOIN app_user u ON u.id = r.user_id AND u.role = 'salesperson'
+                JOIN membership o ON o.shop_id = r.shop_id AND o.user_id = ? AND o.role = 'owner'
+                WHERE r.user_id = ? AND NOT EXISTS (SELECT 1 FROM membership m WHERE m.user_id = r.user_id)""",
+                rs -> 1, ownerId, user.id()) == null) {
+            throw new AuthFailure(409, "phone_in_use");
+        }
+        // A device blocked for another reason, before or after, has another revoked_at and stays blocked.
+        Sql.update(c, """
+                UPDATE device d SET revoked_at = NULL
+                FROM staff_removal r JOIN device_user du ON du.user_id = r.user_id
+                WHERE r.user_id = ? AND d.id = du.device_id AND d.revoked_at = r.removed_at""", user.id());
+        Sql.update(c, "DELETE FROM staff_removal WHERE user_id = ?", user.id());
+        Sql.update(c, "UPDATE app_user SET name = ? WHERE id = ?", name, user.id());
+        setPin(c, user.id(), tempPin, true);
+        return user.id();
     }
 
     /** Sets a new temp PIN for a salesperson of the shop and ends their sessions. */
@@ -555,6 +588,11 @@ public class AuthService {
                     userId, shopId) == 0) {
                 throw new AuthFailure(404, "not_found");
             }
+            // Remembers who removed them, so that owner can add them again (reinstate).
+            Sql.update(c, """
+                    INSERT INTO staff_removal (user_id, shop_id, removed_at) VALUES (?, ?, ?)
+                    ON CONFLICT (user_id) DO UPDATE SET shop_id = EXCLUDED.shop_id, removed_at = EXCLUDED.removed_at""",
+                    userId, shopId, now);
             revokeUserTokens(c, userId, now);
             List<UUID> devices = Sql.list(c, """
                     SELECT d.id FROM device d JOIN device_user du ON du.device_id = d.id
