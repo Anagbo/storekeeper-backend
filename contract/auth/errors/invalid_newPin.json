@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/v1/auth/change-pin",
+  "bearer": null,
+  "request": {
+    "phone": "+233208765432",
+    "pin": "305718",
+    "newPin": "305718",
+    "deviceId": "0193a8c0-0000-7000-8000-0000000000d2",
+    "deviceName": "Samsung A14"
+  },
+  "status": 400,
+  "response": {
+    "error": "invalid_newPin"
+  }
+}

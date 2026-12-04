@@ -237,6 +237,20 @@ class AuthContractTest {
     // ---------------------------------------------------------------- errors the client must handle
 
     @Test
+    void newPinSameAsTheTempPin() {
+        AuthClient.Owner o = client.newOwner();
+        String phone = AuthClient.newPhone();
+        ReinstateStaffTest.add(o.access(), o.shopId, "Kofi", phone).statusCode(201);
+        ObjectNode f = load("errors/invalid_newPin.json");
+        ObjectNode req = request(f, AuthApi.ChangePin.class);
+        req.put("phone", phone);
+        req.put("pin", ReinstateStaffTest.AGAIN_PIN);
+        req.put("newPin", ReinstateStaffTest.AGAIN_PIN);
+        req.put("deviceId", UUID.randomUUID().toString());
+        check(f, call(f, null, req, Map.of()));
+    }
+
+    @Test
     void invalidCredentials() {
         AuthClient.Owner o = client.newOwner();
         ObjectNode f = load("errors/invalid_credentials.json");
