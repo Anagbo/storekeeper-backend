@@ -40,7 +40,7 @@ errors are `{"error": "<code>"}`; times are epoch milliseconds.
 | `POST /auth/new-recovery-code` | signed-in owner (bearer) | `{pin}`, same lockout and rate limits as login; returns `{recoveryCode}` once and invalidates the old code |
 | `POST /auth/refresh`, `POST /auth/logout` | refresh token | `{refreshToken, deviceId}` (`deviceId` for the grace window); logout ends that sign-in |
 | `POST /shops` | owner | adds a shop; returns an access token that already covers it |
-| `POST /shops/{shopId}/staff` | owner | `{name, phone, tempPin}` creates a salesperson |
+| `POST /shops/{shopId}/staff` | owner | `{name, phone, tempPin}` creates a salesperson, or adds again one this owner removed |
 | `POST /shops/{shopId}/staff/{userId}/reset-pin` | owner | `{tempPin}`; ends the salesperson's sessions |
 | `GET /shops/{shopId}/staff` | owner | the shop's people, owner first: `{userId, name, phone, role, devices: [{id, name, lastSeenAt, revokedAt}]}` |
 | `POST /shops/{shopId}/staff/{userId}/remove` | owner | no body; ends the salesperson's access at once, keeps their records |
@@ -81,7 +81,7 @@ Codes the client must handle:
 | `registration_failed` | 409 | register-shop: the phone or the `shopId` already exists |
 | `user_id_taken` | 409 | register-shop: a user already has that `userId` |
 | `shop_exists` | 409 | `POST /shops`: the `shopId` already exists |
-| `phone_in_use` | 409 | staff create: the phone already belongs to a user, owner or salesperson (an account is never both) |
+| `phone_in_use` | 409 | staff create: the phone already belongs to a user, owner or salesperson (an account is never both), other than a salesperson this owner removed |
 | `too_many_attempts` | 429 | rate limit (per IP or per phone); counted before the fields are checked, so an invalid request counts too |
 
 ### Session (response of register-shop, login, change-pin, recover-owner-pin, refresh)
@@ -192,6 +192,12 @@ already covers the new shop; the refresh token does not change. If the answer is
 
 Response `{"userId": string}`. Errors: `401 unauthorized`, `400 invalid_shopId` (path), `403 forbidden` (salesperson token, or `shopId` not in the token), `400 invalid_name|invalid_phone|invalid_tempPin|invalid_body`, `403 owner_only`, `409 phone_in_use`.
 
+A phone that has an account is `409 phone_in_use`, except a salesperson who belongs to no shop now and
+was removed from a shop of this owner. They are added to `shopId` again with the same `userId`, the
+request's `name` and `tempPin` (to be changed at first sign-in), and the devices their removal blocked
+work again. Devices blocked otherwise stay blocked; refresh tokens from before stay revoked. People
+removed before the server recorded removals (migration V8) stay `phone_in_use`.
+
 ### `POST /v1/shops/{shopId}/staff/{userId}/reset-pin` (bearer, owner of that shop) → `204`, no body
 
 Request `{"tempPin": string}` (required, 6 digits). Ends the salesperson's sessions.
@@ -209,7 +215,7 @@ Errors: `401 unauthorized`, `400 invalid_shopId` (path), `403 forbidden`, `403 o
 No request body. Ends the membership and the refresh tokens, and blocks the devices only they used; a
 device someone else also signed in on is unlinked from them instead. Sync refuses their access token
 at once. Records already on the server stay; records still only on their phone can no longer be sent.
-The phone number stays in use, so it cannot be added again without support.
+The phone number stays in use; only this owner can add it again (staff create, above).
 Errors: `401 unauthorized`, `400 invalid_shopId|invalid_userId` (path), `403 forbidden`, `403 owner_only`, `404 not_found`.
 
 ### `POST /v1/shops/{shopId}/staff/{userId}/move` (bearer, owner of both shops) → `204`, no body

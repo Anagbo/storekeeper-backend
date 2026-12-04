@@ -152,6 +152,27 @@ class AuthContractTest {
     }
 
     @Test
+    void addARemovedSalespersonAgain() {
+        StaffFixture s = StaffFixture.create(client);
+        StaffEndpointsTest.remove(s.owner.access(), s.owner.shopId, s.userId).statusCode(204);
+        ObjectNode f = load("staff-readd.json");
+        ObjectNode req = request(f, AuthApi.NewStaff.class);
+        req.put("phone", s.phone);
+        Response res = call(f, s.owner.access(), req, Map.of("shopId", s.owner.shopId.toString()));
+        check(f, res);
+        assertEquals(s.userId, res.path("userId"), "the account keeps its id");
+    }
+
+    @Test
+    void phoneInUse() {
+        AuthClient.Owner o = client.newOwner();
+        ObjectNode f = load("errors/phone_in_use.json");
+        ObjectNode req = request(f, AuthApi.NewStaff.class);
+        req.put("phone", o.phone);
+        check(f, call(f, o.access(), req, Map.of("shopId", o.shopId.toString())));
+    }
+
+    @Test
     void listStaff() {
         StaffFixture s = StaffFixture.create(client);
         ObjectNode f = load("staff-list.json");
