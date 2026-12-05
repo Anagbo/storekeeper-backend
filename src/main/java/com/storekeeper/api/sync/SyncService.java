@@ -209,14 +209,15 @@ public class SyncService {
 
     /**
      * Who may be named as {@code soldBy} on the pushing phone (the device in the token) in this
-     * shop. Absent is always fine. On a shared phone it must be on the phone's seller list; on any
-     * other phone it must be the actor. Read from the database only when a record names a seller.
+     * shop. Absent is always fine, and so is the actor. Anyone else must be or ever have been on
+     * this phone's seller list in this shop, also after shared was switched off or they were
+     * removed (a sale a person really made is never lost); only a stranger is refused. Read from
+     * the database only when a record names someone other than the actor.
      */
     private static final class Sellers {
         private final Connection c;
         private final Caller caller;
         private final UUID shopId;
-        private Boolean shared;
         private Set<UUID> ids;
 
         Sellers(Connection c, Caller caller, UUID shopId) {
@@ -226,14 +227,13 @@ public class SyncService {
         }
 
         boolean refuses(Event e) throws SQLException {
-            if (e.soldBy() == null) {
+            if (e.soldBy() == null || e.soldBy().equals(e.actorId())) {
                 return false;
             }
-            if (shared == null) {
-                shared = SharedPhones.shared(c, caller.deviceId(), shopId);
-                ids = shared ? SharedPhones.sellerIds(c, caller.deviceId(), shopId) : Set.of();
+            if (ids == null) {
+                ids = SharedPhones.everSellerIds(c, caller.deviceId(), shopId);
             }
-            return shared ? !ids.contains(e.soldBy()) : !e.soldBy().equals(e.actorId());
+            return !ids.contains(e.soldBy());
         }
     }
 

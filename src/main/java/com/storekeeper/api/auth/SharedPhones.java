@@ -21,7 +21,9 @@ import org.jboss.logging.Logger;
  * {@code manage_staff} in the owner's plan ({@code not_in_plan} otherwise).
  *
  * <p>A phone belongs to a shop here when a salesperson of that shop signed in on it. A seller is
- * a salesperson of the same shop; a removed or moved one drops off the list.
+ * a salesperson of the same shop; a removed or moved one drops off the list. Taking a seller off
+ * the list flags the row ({@code removed_at}) instead of deleting it, so {@code soldBy} on a sale
+ * they made earlier is still accepted ({@link #everSellerIds}).
  *
  * <p>Never log a seller PIN, salt or hash.
  */
@@ -30,14 +32,26 @@ public class SharedPhones {
 
     private static final Logger LOG = Logger.getLogger(SharedPhones.class);
 
-    /** Sellers of one phone in one shop who are still salespersons of that shop. Two parameters: device, shop. */
+    /**
+     * Sellers of one phone in one shop who are on the list now (not removed) and still salespersons
+     * of that shop. Two parameters: device, shop.
+     */
     static final String ACTIVE_SELLERS = """
             SELECT s.seller_user_id, u.name, s.salt, s.hash, s.pin_version, s.updated_at
             FROM device_sellers s
             JOIN membership m ON m.user_id = s.seller_user_id AND m.shop_id = s.shop_id AND m.role = 'salesperson'
             JOIN app_user u ON u.id = s.seller_user_id
-            WHERE s.device_id = ? AND s.shop_id = ?
+            WHERE s.device_id = ? AND s.shop_id = ? AND s.removed_at IS NULL
             ORDER BY u.name, u.id""";
+
+    /**
+     * Takes sellers off phone lists: flagged, never deleted, with their seller PIN cleared (a new
+     * PIN version). Followed by more conditions; the first two parameters are the time, twice.
+     */
+    static final String FLAG_REMOVED = """
+            UPDATE device_sellers SET removed_at = ?, updated_at = ?, salt = NULL, hash = NULL,
+                   pin_version = pin_version + 1
+            WHERE removed_at IS NULL AND """;
 
     record Seller(UUID userId, String name, String salt, String hash, int pinVersion, Instant updatedAt) {
         boolean pinSet() {
@@ -91,7 +105,10 @@ public class SharedPhones {
         }
     }
 
-    /** Adds a salesperson of the shop to the phone's seller list (no PIN yet). Adding one twice changes nothing. */
+    /**
+     * Adds a salesperson of the shop to the phone's seller list (no PIN yet). Adding one twice
+     * changes nothing; adding a removed one again brings their row back, with no PIN.
+     */
     @Transactional
     public void addSeller(UUID ownerId, UUID shopId, UUID deviceId, AuthApi.NewSeller r) {
         UUID userId = AuthService.uuid(r.userId(), "userId");
@@ -104,7 +121,9 @@ public class SharedPhones {
                     ON CONFLICT (device_id, shop_id) DO NOTHING""", deviceId, shopId, now);
             int n = Sql.update(c, """
                     INSERT INTO device_sellers (device_id, shop_id, seller_user_id, updated_at) VALUES (?, ?, ?, ?)
-                    ON CONFLICT (device_id, shop_id, seller_user_id) DO NOTHING""", deviceId, shopId, userId, now);
+                    ON CONFLICT (device_id, shop_id, seller_user_id) DO UPDATE
+                    SET removed_at = NULL, updated_at = EXCLUDED.updated_at
+                    WHERE device_sellers.removed_at IS NOT NULL""", deviceId, shopId, userId, now);
             LOG.infof("owner %s %s seller %s on device %s in shop %s", ownerId, n == 1 ? "added" : "kept",
                     userId, deviceId, shopId);
         } catch (SQLException e) {
@@ -112,12 +131,17 @@ public class SharedPhones {
         }
     }
 
+    /**
+     * Takes a seller off the list: flagged, not deleted. The phone stops offering them; a sale they
+     * made earlier and the phone sends later is still accepted.
+     */
     @Transactional
     public void removeSeller(UUID ownerId, UUID shopId, UUID deviceId, UUID userId) {
+        Instant now = clock.now();
         try (Connection c = dataSource.getConnection()) {
             requireOwnerAndPhone(c, ownerId, shopId, deviceId);
-            if (Sql.update(c, "DELETE FROM device_sellers WHERE device_id = ? AND shop_id = ? AND seller_user_id = ?",
-                    deviceId, shopId, userId) == 0) {
+            if (Sql.update(c, FLAG_REMOVED + "device_id = ? AND shop_id = ? AND seller_user_id = ?",
+                    now, now, deviceId, shopId, userId) == 0) {
                 throw new AuthFailure(404, "not_found");
             }
             LOG.infof("owner %s removed seller %s from device %s in shop %s", ownerId, userId, deviceId, shopId);
@@ -271,9 +295,14 @@ public class SharedPhones {
                 .orElseThrow(() -> new AuthFailure(404, "not_found"));
     }
 
-    /** The user ids on a phone's seller list in a shop (salespersons of the shop only); used by sync for soldBy. */
-    public static java.util.Set<UUID> sellerIds(Connection c, UUID deviceId, UUID shopId) throws SQLException {
-        return java.util.Set.copyOf(Sql.list(c, ACTIVE_SELLERS, rs -> Sql.uuid(rs, "seller_user_id"), deviceId, shopId));
+    /**
+     * Everyone who is or ever was on a phone's seller list in a shop: removed ones, people since
+     * removed from the shop, and whether or not the phone is shared now. Used by sync for soldBy.
+     */
+    public static java.util.Set<UUID> everSellerIds(Connection c, UUID deviceId, UUID shopId) throws SQLException {
+        return java.util.Set.copyOf(Sql.list(c,
+                "SELECT seller_user_id FROM device_sellers WHERE device_id = ? AND shop_id = ?",
+                rs -> Sql.uuid(rs, "seller_user_id"), deviceId, shopId));
     }
 
     /** True when the owner switched this phone to shared in this shop. */

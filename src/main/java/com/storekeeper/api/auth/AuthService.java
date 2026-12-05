@@ -621,8 +621,9 @@ public class AuthService {
                     ON CONFLICT (user_id) DO UPDATE SET shop_id = EXCLUDED.shop_id, removed_at = EXCLUDED.removed_at""",
                     userId, shopId, now);
             revokeUserTokens(c, userId, now);
-            // Off every shared phone's seller list; added again, they start with no seller PIN.
-            Sql.update(c, "DELETE FROM device_sellers WHERE seller_user_id = ?", userId);
+            // Off every shared phone's seller list (flagged, so their earlier sales still sync);
+            // added again, they start with no seller PIN.
+            Sql.update(c, SharedPhones.FLAG_REMOVED + "seller_user_id = ?", now, now, userId);
             List<UUID> devices = Sql.list(c, """
                     SELECT d.id FROM device d JOIN device_user du ON du.device_id = d.id
                     WHERE du.user_id = ? ORDER BY d.id FOR UPDATE OF d""", rs -> Sql.uuid(rs, "id"), userId);
@@ -657,8 +658,9 @@ public class AuthService {
                     toShopId, userId, shopId) == 0) {
                 throw new AuthFailure(404, "not_found");
             }
-            // A seller list belongs to one shop's phones.
-            Sql.update(c, "DELETE FROM device_sellers WHERE seller_user_id = ? AND shop_id = ?", userId, shopId);
+            // A seller list belongs to one shop's phones (flagged, so their earlier sales still sync).
+            Instant now = clock.now();
+            Sql.update(c, SharedPhones.FLAG_REMOVED + "seller_user_id = ? AND shop_id = ?", now, now, userId, shopId);
             LOG.infof("owner %s moved salesperson %s from shop %s to shop %s", ownerId, userId, shopId, toShopId);
         } catch (SQLException e) {
             throw new IllegalStateException("move staff failed", e);
@@ -685,7 +687,7 @@ public class AuthService {
                            (SELECT count(*) FROM device_sellers s
                             JOIN membership sm ON sm.user_id = s.seller_user_id AND sm.shop_id = s.shop_id
                                               AND sm.role = 'salesperson'
-                            WHERE s.device_id = d.id AND s.shop_id IN (""" + OWNERS_SHOPS + """
+                            WHERE s.device_id = d.id AND s.removed_at IS NULL AND s.shop_id IN (""" + OWNERS_SHOPS + """
                            )) AS seller_count,
                            du.user_id, u.name AS user_name, du.last_login_at,
                            CASE WHEN EXISTS (SELECT 1 FROM membership m WHERE m.user_id = du.user_id AND m.role = 'owner')

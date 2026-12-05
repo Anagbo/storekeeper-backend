@@ -45,7 +45,7 @@ public final class PushRecords {
     public static final String INVALID_QUANTITY = "invalid_quantity";
     public static final String INVALID_ACTOR = "invalid_actor";
 
-    /** {@code soldBy} is not on this phone's seller list (or, on a phone that is not shared, not the actor). */
+    /** {@code soldBy} is a stranger: not the actor and never on this phone's seller list in this shop. */
     public static final String INVALID_SOLD_BY = "invalid_soldBy";
 
     /** Transaction types that may carry {@code soldBy}; a {@code payment} event may too. */
