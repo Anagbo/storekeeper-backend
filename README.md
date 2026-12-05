@@ -15,6 +15,9 @@ Maven is not needed; use the wrapper.
 - http://localhost:8080/healthz (also `/healthz/live` and `/healthz/ready`)
 - http://localhost:8080/v1/version
 
+Dev mode listens on all network cards, so a phone on the same wifi can use `http://<computer address>:8080` (CORS and the Private-network firewall rule: see [the phone setup note](docs/dev-browser.md#testing-on-a-phone-over-the-lan)).
+This is for dev only; the test and prod profiles are unchanged.
+
 Dev database (`compose-dev-db.yml`; data is kept between restarts, and no `~/.testcontainers.properties` line is needed):
 
 - DBeaver: host `localhost`, port `5433`, database, user and password all `quarkus` (the public local default).
