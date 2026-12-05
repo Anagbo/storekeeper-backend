@@ -139,11 +139,13 @@ public final class AuthApi {
     /**
      * A device and the users of the caller's shops who signed in on it (latest first). {@code shared}:
      * switched to "several people sell on this phone" in one of the caller's shops; {@code sellerCount}:
-     * people on its seller lists in the caller's shops (kept when shared is off).
+     * people on its seller lists in the caller's shops (kept when shared is off). {@code signedInUserId}:
+     * of those users, the one with the latest sign-in on the device; null when none. Sign-out does
+     * not clear it.
      */
     @JsonInclude(JsonInclude.Include.ALWAYS)
     public record Device(String id, String name, long registeredAt, Long lastSeenAt, Long revokedAt, boolean shared,
-            int sellerCount, List<DeviceUser> users) {
+            int sellerCount, String signedInUserId, List<DeviceUser> users) {
     }
 
     @JsonInclude(JsonInclude.Include.ALWAYS)

@@ -669,7 +669,8 @@ public class AuthService {
 
     /**
      * Devices on which a user of one of the owner's shops (the owner included) signed in.
-     * Each lists only those users, never users of other shops who share the device.
+     * Each lists only those users, never users of other shops who share the device, and names the
+     * one of them who signed in last as {@code signedInUserId}.
      */
     @Transactional
     public List<AuthApi.Device> devices(UUID ownerId) {
@@ -697,11 +698,12 @@ public class AuthService {
                     JOIN app_user u ON u.id = du.user_id
                     WHERE du.user_id IN (""" + OWNERS_SHOP_USERS + """
                     )
-                    ORDER BY d.registered_at, d.id, du.last_login_at DESC""",
+                    ORDER BY d.registered_at, d.id, du.last_login_at DESC, du.user_id""",
                     rs -> new Row(new AuthApi.Device(rs.getString("id"), rs.getString("name"),
                             Sql.instant(rs, "registered_at").toEpochMilli(), ms(Sql.instant(rs, "last_seen_at")),
                             ms(Sql.instant(rs, "revoked_at")), rs.getBoolean("shared"), rs.getInt("seller_count"),
-                            new ArrayList<>()),
+                            // A device's first row is its latest sign-in among the owner's shops' users.
+                            rs.getString("user_id"), new ArrayList<>()),
                             new AuthApi.DeviceUser(rs.getString("user_id"), rs.getString("user_name"),
                                     rs.getString("role"), Sql.instant(rs, "last_login_at").toEpochMilli())),
                     ownerId, ownerId, ownerId);
