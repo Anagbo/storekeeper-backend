@@ -158,6 +158,28 @@ class SchemaMigrationTest {
         }
     }
 
+    @Test
+    void v9SeedsThePlansAndGivesEveryAccountPilot() throws SQLException {
+        assertEquals(List.of("free \"all\" {}", "paid \"all\" {}", "pilot \"all\" {}"),
+                list("SELECT plan_id || ' ' || capabilities::text || ' ' || limits::text FROM plans "
+                        + "WHERE plan_id = ANY (string_to_array(?, ',')) ORDER BY plan_id", "pilot,free,paid"));
+        UUID owner = UUID.randomUUID();
+        try (Connection c = dataSource.getConnection()) {
+            run(c, "INSERT INTO app_user (id, phone, pin_hash, role) VALUES (?, ?, 'x', 'owner')", owner, "t" + owner);
+            String id = "bad-" + UUID.randomUUID();
+            String plan = "INSERT INTO plans (plan_id, capabilities, limits) VALUES (?, ?::jsonb, ?::jsonb)";
+            refused(c, "23514", plan, id, "\"some\"", "{}");
+            refused(c, "23514", plan, id, "[\"sell\", \"fly\"]", "{}");
+            refused(c, "23514", plan, id, "\"all\"", "{\"max_shops\": 1.5}");
+            refused(c, "23514", plan, id, "\"all\"", "{\"max_shops\": -1}");
+            refused(c, "23514", plan, id, "\"all\"", "{\"max_shops\": \"1\"}");
+            refused(c, "23514", plan, id, "\"all\"", "{\"max_phones\": 1}");
+            run(c, plan, id, "[\"sell\"]", "{\"max_shops\": 1, \"max_items\": 0}");
+            refused(c, "23503", "UPDATE app_user SET plan_id = 'gold' WHERE id = ?", owner);
+        }
+        assertEquals("pilot", single("SELECT plan_id FROM app_user WHERE id = ?::uuid", owner.toString()));
+    }
+
     private static void run(Connection c, String sql, Object... params) throws SQLException {
         try (PreparedStatement ps = c.prepareStatement(sql)) {
             for (int i = 0; i < params.length; i++) {
