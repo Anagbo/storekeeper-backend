@@ -2,17 +2,28 @@ package com.storekeeper.api.sync;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.storekeeper.api.access.Capability;
 import com.storekeeper.api.access.Role;
+import java.util.EnumSet;
+import java.util.Iterator;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 
 /**
- * What each role may push. This is the only place that decides it.
+ * Which capability each pushed record needs, and so what each role may push. This is the only
+ * place that decides it (mapping decided 5 Dec 2026, contract/README.md "Capabilities").
  *
- * <p>An owner may push everything. A salesperson may push only the kinds in {@link #SALESPERSON},
- * and only when the record passes that kind's rule; a kind that is not listed is refused. On top
- * of that, a salesperson never writes a field in {@link OwnerOnly} and never reverses a record.
+ * <p>A record needs one or more capabilities, worked out from its kind and content: a sale that
+ * takes money back is a correction ({@code correct_debts}), not a sale. A record may be pushed by a
+ * role that has every capability it needs ({@link Capability#forRole}). A record no capability
+ * covers (an unknown transaction type) needs none: the owner may push it, as before, and a
+ * salesperson may not. On top of that, a salesperson never writes a field in {@link OwnerOnly},
+ * also where the record's capability is theirs (a sale line cost belongs to {@code sell} for an
+ * owner only).
  *
  * <p>Amount signs are checked so that a correction cannot be sent under an allowed kind, such as
  * a "payment" that adds to a debt.
@@ -20,8 +31,6 @@ import java.util.function.Predicate;
 public final class RolePermissions {
 
     public static final String OWNER_ONLY = "owner_only";
-
-    private static final Predicate<JsonNode> ANY = body -> true;
 
     /** A sale: never takes money back, and only adds to what a customer owes. */
     private static final Predicate<JsonNode> SALE = p ->
@@ -31,56 +40,145 @@ public final class RolePermissions {
     private static final Predicate<JsonNode> MONEY_IN = p ->
             sign(p, "amountPesewas") >= 0 && sign(p, "total_amount") >= 0 && sign(p, "signedAmountPesewas") <= 0;
 
-    /** Stock arrived: adds stock. (Its cost is an owner-only field.) */
+    /** Stock arrived: adds stock. */
     private static final Predicate<JsonNode> STOCK_ARRIVED = p ->
             p.path("kind").asText().equals("in") && sign(p, "signedQuantityMilli") > 0;
 
-    /** Added or edited, never deleted. */
-    private static final Predicate<JsonNode> NOT_DELETED = changes -> !changes.hasNonNull(ThingMerge.DELETED_AT);
+    /** Payload fields that mark an event as reversing another. */
+    private static final String[] REVERSAL_FIELDS = {"reversalOf", "reversalOfTransactionId", "reversalOfCollectionId"};
 
     /**
-     * Event types and thing kinds a salesperson may push, each with its rule. A transaction is
-     * listed by the {@code type} in its payload. Not listed, so refused: transaction
-     * {@code manual_debt}, {@code debt_adjustment}, {@code income_reversal}, {@code expense} (money
-     * spent, stock on credit) and {@code supplier_payment}; {@code attentionAck}; thing
-     * {@code product}, {@code supplier} and {@code shop}.
+     * A record kind: every capability it can need ({@code possible}) and the ones a given body
+     * needs. A transaction is listed by the {@code type} in its payload.
      */
-    static final Map<String, Predicate<JsonNode>> SALESPERSON = Map.ofEntries(
-            Map.entry("event/transaction/sale", SALE),
-            Map.entry("event/transaction/installment_sale", SALE),
-            Map.entry("event/transaction/installment_addon", SALE),
-            Map.entry("event/transaction/income", MONEY_IN),
-            Map.entry("event/payment", MONEY_IN),
-            Map.entry("event/reminder", ANY),
-            Map.entry("event/signature", ANY),
-            Map.entry("event/stockEvent", STOCK_ARRIVED),
-            Map.entry("thing/customer", NOT_DELETED),
-            Map.entry("thing/debt", NOT_DELETED));
+    record Kind(Set<Capability> possible, Function<JsonNode, Set<Capability>> needs) {
+        static Kind always(Capability c) {
+            return new Kind(Set.of(c), body -> Set.of(c));
+        }
+
+        static Kind when(Predicate<JsonNode> rule, Capability ok, Capability otherwise) {
+            return new Kind(Set.of(ok, otherwise), body -> Set.of(rule.test(body) ? ok : otherwise));
+        }
+    }
+
+    private static final Kind SALE_KIND = Kind.when(SALE, Capability.SELL, Capability.CORRECT_DEBTS);
+    private static final Kind MONEY_IN_KIND = Kind.when(MONEY_IN, Capability.TAKE_DEBT_PAYMENT, Capability.CORRECT_DEBTS);
+
+    /** Every record kind a capability covers. Not listed: needs no capability, so owner only. */
+    static final Map<String, Kind> KINDS = Map.ofEntries(
+            Map.entry("event/transaction/sale", SALE_KIND),
+            Map.entry("event/transaction/installment_sale", SALE_KIND),
+            Map.entry("event/transaction/installment_addon", SALE_KIND),
+            Map.entry("event/transaction/income", MONEY_IN_KIND),
+            Map.entry("event/payment", MONEY_IN_KIND),
+            Map.entry("event/transaction/manual_debt", Kind.always(Capability.ADD_MANUAL_DEBT)),
+            Map.entry("event/transaction/debt_adjustment", Kind.always(Capability.CORRECT_DEBTS)),
+            Map.entry("event/transaction/income_reversal", Kind.always(Capability.CORRECT_DEBTS)),
+            Map.entry("event/transaction/expense", Kind.always(Capability.RECORD_EXPENSES)),
+            Map.entry("event/transaction/supplier_payment", Kind.always(Capability.RECORD_EXPENSES)),
+            Map.entry("event/reminder", Kind.always(Capability.VIEW_OWED)),
+            // The capability of the record it signs (the payload is checked before this).
+            Map.entry("event/signature", new Kind(Set.of(Capability.SELL, Capability.MANAGE_CUSTOMERS),
+                    p -> Set.of(p.path("targetType").asText().equals("debt")
+                            ? Capability.MANAGE_CUSTOMERS : Capability.SELL))),
+            Map.entry("event/stockEvent", new Kind(
+                    Set.of(Capability.RECEIVE_STOCK, Capability.SET_COSTS, Capability.COUNT_STOCK),
+                    RolePermissions::stockNeeds)),
+            Map.entry("event/attentionAck", Kind.always(Capability.ACKNOWLEDGE_ATTENTION)),
+            Map.entry("thing/customer", new Kind(Set.of(Capability.MANAGE_CUSTOMERS, Capability.DELETE_RECORDS),
+                    c -> thingNeeds(c, Capability.MANAGE_CUSTOMERS, Set.of()))),
+            Map.entry("thing/debt", new Kind(Set.of(Capability.MANAGE_CUSTOMERS, Capability.DELETE_RECORDS),
+                    c -> thingNeeds(c, Capability.MANAGE_CUSTOMERS, Set.of()))),
+            Map.entry("thing/product", new Kind(
+                    Set.of(Capability.EDIT_ITEMS, Capability.SET_COSTS, Capability.DELETE_RECORDS),
+                    c -> thingNeeds(c, Capability.EDIT_ITEMS, OwnerOnly.thingFields("product")))),
+            Map.entry("thing/supplier", Kind.always(Capability.RECORD_EXPENSES)),
+            Map.entry("thing/shop", Kind.always(Capability.CHANGE_SHOP_SETTINGS)));
+
+    /**
+     * Record kinds a salesperson may push (when the body needs only their capabilities): those
+     * that can need one of {@link Capability#SALESPERSON}.
+     */
+    static final Map<String, Set<Capability>> SALESPERSON = KINDS.entrySet().stream()
+            .filter(e -> e.getValue().possible().stream().anyMatch(Capability.SALESPERSON::contains))
+            .collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, e -> e.getValue().possible()));
 
     private RolePermissions() {
     }
 
     public static boolean mayPushEvent(Role role, String type, UUID reversalOf, ObjectNode payload) {
-        if (role == Role.OWNER) {
-            return true;
-        }
-        String kind = type.equals("transaction") ? "event/transaction/" + payload.path("type").asText() : "event/" + type;
-        return listed(kind, payload)
-                && reversalOf == null
-                && !payload.hasNonNull("reversalOf")
-                && !payload.hasNonNull("reversalOfTransactionId")
-                && !payload.hasNonNull("reversalOfCollectionId")
-                && !OwnerOnly.eventWritesOwnerOnly(type, payload);
+        return mayPush(role, neededForEvent(type, reversalOf, payload))
+                && (role == Role.OWNER || !OwnerOnly.eventWritesOwnerOnly(type, payload));
     }
 
     public static boolean mayPushThing(Role role, String kind, ObjectNode changes) {
-        return role == Role.OWNER
-                || listed("thing/" + kind, changes) && !OwnerOnly.thingWritesOwnerOnly(kind, changes);
+        return mayPush(role, neededForThing(kind, changes))
+                && (role == Role.OWNER || !OwnerOnly.thingWritesOwnerOnly(kind, changes));
     }
 
-    private static boolean listed(String kind, JsonNode body) {
-        Predicate<JsonNode> rule = SALESPERSON.get(kind);
-        return rule != null && rule.test(body);
+    /** An owner may push anything; anyone else what their capabilities cover, and never an uncovered kind. */
+    private static boolean mayPush(Role role, Set<Capability> needed) {
+        return role == Role.OWNER || !needed.isEmpty() && Capability.forRole(role).containsAll(needed);
+    }
+
+    /** What an event needs; empty when no capability covers it. Any event that reverses another is a correction. */
+    public static Set<Capability> neededForEvent(String type, UUID reversalOf, ObjectNode payload) {
+        if (reversalOf != null) {
+            return Set.of(Capability.CORRECT_DEBTS);
+        }
+        for (String f : REVERSAL_FIELDS) {
+            if (payload.hasNonNull(f)) {
+                return Set.of(Capability.CORRECT_DEBTS);
+            }
+        }
+        String kind = type.equals("transaction") ? "event/transaction/" + payload.path("type").asText() : "event/" + type;
+        return needed(kind, payload);
+    }
+
+    /** What a thing change needs; empty when no capability covers it. */
+    public static Set<Capability> neededForThing(String kind, ObjectNode changes) {
+        return needed("thing/" + kind, changes);
+    }
+
+    private static Set<Capability> needed(String kind, JsonNode body) {
+        Kind k = KINDS.get(kind);
+        return k == null ? Set.of() : k.needs().apply(body);
+    }
+
+    /** Stock arrived without a cost: receive_stock. A cost: set_costs. Any other stock change: count_stock. */
+    private static Set<Capability> stockNeeds(JsonNode p) {
+        boolean cost = OwnerOnly.EVENT_FIELDS.get("stockEvent").stream().anyMatch(p::hasNonNull);
+        if (STOCK_ARRIVED.test(p)) {
+            return Set.of(cost ? Capability.SET_COSTS : Capability.RECEIVE_STOCK);
+        }
+        return cost ? Set.of(Capability.COUNT_STOCK, Capability.SET_COSTS) : Set.of(Capability.COUNT_STOCK);
+    }
+
+    /**
+     * A thing change: {@code delete_records} when it sets {@code deletedAt}, {@code set_costs} when it
+     * touches a cost field (null too: it clears the cost), and {@code edit} for any other field or
+     * an empty change. A change that does several needs each.
+     */
+    private static Set<Capability> thingNeeds(JsonNode changes, Capability edit, Set<String> costFields) {
+        EnumSet<Capability> out = EnumSet.noneOf(Capability.class);
+        for (Iterator<String> it = changes.fieldNames(); it.hasNext();) {
+            String f = it.next();
+            if (f.equals(ThingMerge.DELETED_AT)) {
+                if (changes.hasNonNull(f)) {
+                    out.add(Capability.DELETE_RECORDS);
+                } else {
+                    out.add(edit); // deletedAt: null brings a record back
+                }
+            } else if (costFields.contains(f)) {
+                out.add(Capability.SET_COSTS);
+            } else {
+                out.add(edit);
+            }
+        }
+        if (out.isEmpty()) {
+            out.add(edit);
+        }
+        return Set.copyOf(out);
     }
 
     /** -1, 0 or 1; 0 when the field is missing or not a whole number. */
