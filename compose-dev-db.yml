@@ -1,0 +1,24 @@
+# The database of quarkus:dev only, started by Quarkus (Compose Dev Services). Tests and
+# prod do not use this file. The data lives in the named volume, so it survives restarts.
+# quarkus/quarkus is the public Dev Services default, and the port is open to this machine only.
+services:
+  db:
+    image: postgres:18
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5433:5432"
+    environment:
+      POSTGRES_USER: quarkus
+      POSTGRES_PASSWORD: quarkus
+      POSTGRES_DB: quarkus
+    volumes:
+      - data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "quarkus", "-d", "quarkus"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  data:
+    name: storekeeper-dev-db
