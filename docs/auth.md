@@ -45,7 +45,7 @@ errors are `{"error": "<code>"}`; times are epoch milliseconds.
 | `GET /shops/{shopId}/staff` | owner | the shop's people, owner first: `{userId, name, phone, role, devices: [{id, name, lastSeenAt, revokedAt}]}` |
 | `POST /shops/{shopId}/staff/{userId}/remove` | owner | no body; ends the salesperson's access at once, keeps their records |
 | `POST /shops/{shopId}/staff/{userId}/move` | owner | `{toShopId}`, another shop of the same owner |
-| `GET /devices` | owner | devices with a user of the owner's shops: `{id, name, registeredAt, lastSeenAt, revokedAt, users: [{userId, userName, role, lastLoginAt}]}` |
+| `GET /devices` | owner | devices with a user of the owner's shops: `{id, name, registeredAt, lastSeenAt, revokedAt, signedInUserId, users: [{userId, userName, role, lastLoginAt}]}` |
 | `POST /devices/{id}/revoke` | owner | ends the sessions of the owner's shops' users on it; returns `{endedSessionsFor: [userIds], deviceBlocked}`; `deviceBlocked` is `false` while a user of another shop is linked; `404` if no user of the owner's shops is on it |
 | `GET /shops/{shopId}/devices/{deviceId}/sellers` | owner, `manage_staff` | shared phone: `{deviceId, shopId, shared, sellers: [{userId, name, pinSet}]}`, never a hash |
 | `POST /shops/{shopId}/devices/{deviceId}/shared` | owner; `manage_staff` to switch on, any plan to switch off | `{shared}`; off keeps the sellers |
@@ -249,7 +249,8 @@ No request body. Each item (every field always present; `null` where shown):
 | `revokedAt` | integer or null | set only when the device is blocked |
 | `shared` | boolean | "several people sell on this phone" is on in one of the owner's shops |
 | `sellerCount` | integer | people on its seller lists in the owner's shops, removed sellers not counted (kept while `shared` is off) |
-| `users` | object[] | latest sign-in first: `userId` string, `userName` string, `role` string (`owner` if the user owns any shop), `lastLoginAt` integer |
+| `signedInUserId` | string or null | the account signed in on the phone: of the `users` below, the one with the latest sign-in; `null` when none. Sign-out does not clear it, and a later sign-in by another owner's user does not show |
+| `users` | object[] | everyone of the owner's shops who ever signed in on it, latest sign-in first: `userId` string, `userName` string, `role` string (`owner` if the user owns any shop), `lastLoginAt` integer |
 
 Errors: `401 unauthorized`, `403 forbidden` (salesperson token), `403 owner_only`.
 
