@@ -278,6 +278,60 @@ class StaffAndDevicesTest {
                 .body("find { it.id == '%s' }.users.userId".formatted(s.deviceId), contains(otherId));
     }
 
+    // ---- signedInUserId: of the owner's shops' users on a device, the one who signed in last
+
+    /** Asserts what the owner's list says about one device; {@code users} latest sign-in first. */
+    void assertSignedIn(String ownerAccess, UUID device, String signedIn, String... users) {
+        String d = "find { it.id == '%s' }".formatted(device);
+        given().auth().oauth2(ownerAccess).get("/v1/devices")
+                .then().statusCode(200)
+                .body(d + ".signedInUserId", equalTo(signedIn))
+                .body(d + ".users.userId", contains(users));
+    }
+
+    @Test
+    void theOnlyUserOfADeviceIsSignedInOnIt() {
+        StaffFixture s = StaffFixture.create(client);
+        assertSignedIn(s.owner.access(), s.deviceId, s.userId, s.userId);
+    }
+
+    @Test
+    void ofTwoUsersTheLaterSignInIsSignedInAndBothStayListed() {
+        StaffFixture s = StaffFixture.create(client);
+        String ownerId = (String) s.owner.session.get("userId");
+        ownerOnSharedDevice(s);
+        assertSignedIn(s.owner.access(), s.deviceId, ownerId, ownerId, s.userId);
+        client.login(s.phone, StaffFixture.NEW_PIN, s.deviceId).statusCode(200);
+        assertSignedIn(s.owner.access(), s.deviceId, s.userId, s.userId, ownerId);
+    }
+
+    @Test
+    void aLaterSignInFromOutsideTheOwnersShopsIsIgnored() {
+        StaffFixture s = StaffFixture.create(client);
+        AuthClient.Owner other = client.newOwner();
+        client.login(other.phone, AuthClient.PIN, s.deviceId).statusCode(200);
+        assertSignedIn(s.owner.access(), s.deviceId, s.userId, s.userId);
+        String otherId = (String) other.session.get("userId");
+        assertSignedIn(other.access(), s.deviceId, otherId, otherId);
+    }
+
+    /** A listed device has at least one user of the owner's shops; with none it is left out. */
+    @Test
+    void aRemovedSalespersonIsNeverNamedAsSignedIn() {
+        StaffFixture s = StaffFixture.create(client);
+        String ownerId = (String) s.owner.session.get("userId");
+        UUID ownPhone = UUID.randomUUID();
+        client.login(s.phone, StaffFixture.NEW_PIN, ownPhone).statusCode(200);
+        ownerOnSharedDevice(s);
+        client.login(s.phone, StaffFixture.NEW_PIN, s.deviceId).statusCode(200);
+        given().auth().oauth2(s.owner.access())
+                .post("/v1/shops/" + s.owner.shopId + "/staff/" + s.userId + "/remove")
+                .then().statusCode(204);
+        assertSignedIn(s.owner.access(), s.deviceId, ownerId, ownerId);
+        given().auth().oauth2(s.owner.access()).get("/v1/devices")
+                .then().statusCode(200).body("id", not(hasItem(ownPhone.toString())));
+    }
+
     @Test
     void revokingADeviceSharedAcrossShopsEndsOnlyTheCallersSessions() {
         StaffFixture s = StaffFixture.create(client);
