@@ -251,6 +251,26 @@ class AuthContractTest {
     }
 
     @Test
+    void notInPlan() {
+        AuthClient.Owner o = client.newOwner();
+        com.storekeeper.api.access.TestPlans.give(PlansAuthTest.owner(o), "[]", "{}");
+        ObjectNode f = load("errors/not_in_plan.json");
+        ObjectNode req = request(f, AuthApi.NewStaff.class);
+        req.put("phone", AuthClient.newPhone());
+        check(f, call(f, o.access(), req, Map.of("shopId", o.shopId.toString())));
+    }
+
+    @Test
+    void limitReached() {
+        AuthClient.Owner o = client.newOwner();
+        com.storekeeper.api.access.TestPlans.give(PlansAuthTest.owner(o), "\"all\"", "{\"max_shops\": 1}");
+        ObjectNode f = load("errors/limit_reached.json");
+        ObjectNode req = request(f, AuthApi.NewShop.class);
+        req.put("shopId", UUID.randomUUID().toString());
+        check(f, call(f, o.access(), req, Map.of()));
+    }
+
+    @Test
     void invalidCredentials() {
         AuthClient.Owner o = client.newOwner();
         ObjectNode f = load("errors/invalid_credentials.json");

@@ -1,0 +1,162 @@
+package com.storekeeper.api.auth;
+
+import static io.restassured.RestAssured.given;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import com.storekeeper.api.access.Capability;
+import com.storekeeper.api.access.TestPlans;
+import io.quarkus.test.junit.QuarkusTest;
+import io.restassured.http.ContentType;
+import io.restassured.response.ValidatableResponse;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+
+/** Session replies carry capabilities, limits and planId; staff and shop adds respect the plan. */
+@QuarkusTest
+class PlansAuthTest {
+
+    static final List<String> ALL = List.of("sell", "take_debt_payment", "view_today", "view_today_spent", "view_owed",
+            "manage_customers", "delete_records", "add_manual_debt", "correct_debts", "view_items", "edit_items",
+            "set_costs", "receive_stock", "count_stock", "record_expenses", "view_suppliers", "view_reports",
+            "view_profit", "manage_staff", "manage_shops", "change_shop_settings", "acknowledge_attention");
+
+    static final List<String> SALESPERSON = List.of("sell", "take_debt_payment", "view_today", "view_owed",
+            "manage_customers", "view_items", "receive_stock");
+
+    final AuthClient client = new AuthClient();
+
+    // ---- session replies
+
+    @Test
+    void pilotRepliesCarryTheRoleCapabilitiesNoLimitsAndPilot() {
+        StaffFixture s = StaffFixture.create(client);
+        assertSession(s.owner.session, "owner", ALL, Map.of(), "pilot");
+        Map<String, Object> staff = client.login(s.phone, StaffFixture.NEW_PIN, s.deviceId).statusCode(200)
+                .extract().jsonPath().getMap("");
+        assertSession(staff, "salesperson", SALESPERSON, Map.of(), "pilot");
+        assertSession(client.refresh(s.owner.refresh(), s.owner.deviceId).statusCode(200).extract().jsonPath()
+                .getMap(""), "owner", ALL, Map.of(), "pilot");
+        assertSession(client.recover(s.owner.phone, (String) s.owner.session.get("recoveryCode"), "551234",
+                UUID.randomUUID()).statusCode(200).extract().jsonPath().getMap(""), "owner", ALL, Map.of(), "pilot");
+    }
+
+    @Test
+    void repliesFollowTheOwnersPlanForOwnerAndSalesperson() {
+        StaffFixture s = StaffFixture.create(client);
+        String plan = TestPlans.give(owner(s.owner), "[\"view_reports\", \"view_today\"]",
+                "{\"max_shops\": 1, \"max_salespersons\": 3}");
+        Map<String, Object> owner = client.refresh(s.owner.refresh(), s.owner.deviceId).statusCode(200)
+                .extract().jsonPath().getMap("");
+        assertSession(owner, "owner", List.of("sell", "take_debt_payment", "view_today", "view_reports"),
+                Map.of("max_salespersons", 3, "max_shops", 1), plan);
+        assertSession(client.refresh(s.refresh, s.deviceId).statusCode(200).extract().jsonPath().getMap(""),
+                "salesperson", List.of("sell", "take_debt_payment", "view_today"),
+                Map.of("max_salespersons", 3, "max_shops", 1), plan);
+    }
+
+    /** A refresh as older phones send it (no deviceId) still works and still carries role. */
+    @Test
+    void anOldStyleRequestStillWorks() {
+        AuthClient.Owner o = client.newOwner();
+        assertSession(client.refresh(o.refresh()).statusCode(200).extract().jsonPath().getMap(""), "owner", ALL,
+                Map.of(), "pilot");
+    }
+
+    // ---- max_shops
+
+    @Test
+    void maxShopsRefusesTheShopAboveIt() {
+        AuthClient.Owner o = client.newOwner();
+        TestPlans.give(owner(o), "\"all\"", "{\"max_shops\": 2}");
+        addShop(o).statusCode(201);
+        addShop(o).statusCode(403).body("error", org.hamcrest.Matchers.equalTo("limit_reached"));
+    }
+
+    @Test
+    void addAShopNeedsManageShops() {
+        AuthClient.Owner o = client.newOwner();
+        TestPlans.give(owner(o), TestPlans.allBut(Capability.MANAGE_SHOPS), "{}");
+        addShop(o).statusCode(403).body("error", org.hamcrest.Matchers.equalTo("not_in_plan"));
+    }
+
+    @Test
+    void aSalespersonStillGetsTheRoleRefusalFirst() {
+        StaffFixture s = StaffFixture.create(client);
+        TestPlans.give(owner(s.owner), "[]", "{\"max_shops\": 0}");
+        given().auth().oauth2(s.access).contentType(ContentType.JSON)
+                .body(Map.of("shopId", UUID.randomUUID().toString(), "shopName", "Second", "country", "GH"))
+                .post("/v1/shops").then().statusCode(403).body("error", org.hamcrest.Matchers.equalTo("forbidden"));
+    }
+
+    // ---- max_salespersons
+
+    @Test
+    void maxSalespersonsCountsAcrossAllTheOwnersShops() {
+        AuthClient.Owner o = client.newOwner();
+        Map<String, Object> added = addShop(o).statusCode(201).extract().jsonPath().getMap("");
+        o.session.put("accessToken", added.get("accessToken")); // covers the new shop too
+        UUID second = UUID.fromString((String) added.get("shopId"));
+        TestPlans.give(owner(o), "\"all\"", "{\"max_salespersons\": 1}");
+        addStaff(o, second, AuthClient.newPhone()).statusCode(201);
+        addStaff(o, o.shopId, AuthClient.newPhone()).statusCode(403)
+                .body("error", org.hamcrest.Matchers.equalTo("limit_reached"));
+        addStaff(o, second, AuthClient.newPhone()).statusCode(403)
+                .body("error", org.hamcrest.Matchers.equalTo("limit_reached"));
+    }
+
+    @Test
+    void maxSalespersonsAlsoRefusesAddingSomeoneAgain() {
+        StaffFixture s = StaffFixture.create(client);
+        TestPlans.give(owner(s.owner), "\"all\"", "{\"max_salespersons\": 1}");
+        StaffEndpointsTest.remove(s.owner.access(), s.owner.shopId, s.userId).statusCode(204);
+        addStaff(s.owner, s.owner.shopId, AuthClient.newPhone()).statusCode(201);
+        addStaff(s.owner, s.owner.shopId, s.phone).statusCode(403)
+                .body("error", org.hamcrest.Matchers.equalTo("limit_reached"));
+    }
+
+    @Test
+    void addASalespersonNeedsManageStaffButRemovingNeverDoes() {
+        StaffFixture s = StaffFixture.create(client);
+        TestPlans.give(owner(s.owner), "[]", "{\"max_salespersons\": 0}");
+        addStaff(s.owner, s.owner.shopId, AuthClient.newPhone()).statusCode(403)
+                .body("error", org.hamcrest.Matchers.equalTo("not_in_plan"));
+        StaffEndpointsTest.remove(s.owner.access(), s.owner.shopId, s.userId).statusCode(204);
+    }
+
+    @Test
+    void pilotHasNoLimits() {
+        AuthClient.Owner o = client.newOwner();
+        for (int i = 0; i < 3; i++) {
+            addShop(o).statusCode(201);
+            addStaff(o, o.shopId, AuthClient.newPhone()).statusCode(201);
+        }
+    }
+
+    // ---- helpers
+
+    static UUID owner(AuthClient.Owner o) {
+        return UUID.fromString((String) o.session.get("userId"));
+    }
+
+    static ValidatableResponse addShop(AuthClient.Owner o) {
+        return given().auth().oauth2(o.access()).contentType(ContentType.JSON)
+                .body(Map.of("shopId", UUID.randomUUID().toString(), "shopName", "Another", "country", "GH"))
+                .post("/v1/shops").then();
+    }
+
+    static ValidatableResponse addStaff(AuthClient.Owner o, UUID shop, String phone) {
+        return given().auth().oauth2(o.access()).contentType(ContentType.JSON)
+                .body(Map.of("name", "Kofi", "phone", phone, "tempPin", StaffFixture.TEMP_PIN))
+                .post("/v1/shops/" + shop + "/staff").then();
+    }
+
+    static void assertSession(Map<String, Object> session, String role, List<String> capabilities,
+            Map<String, Integer> limits, String planId) {
+        assertEquals(role, session.get("role"), "role is kept for older phones");
+        assertEquals(capabilities, session.get("capabilities"));
+        assertEquals(limits, session.get("limits"));
+        assertEquals(planId, session.get("planId"));
+    }
+}
