@@ -293,13 +293,31 @@ class AuthContractTest {
     @Test
     void deviceSellerPin() {
         StaffFixture s = sharedPhone();
-        long stored = given().auth().oauth2(s.access).queryParam("shopId", s.owner.shopId.toString())
-                .get("/v1/device/sellers").then().statusCode(200).extract().jsonPath().getLong("sellers[0].updatedAt");
         ObjectNode f = load("device-seller-pin.json");
         ObjectNode req = request(f, AuthApi.ChangedSellerPin.class);
         req.put("shopId", s.owner.shopId.toString());
-        req.put("updatedAt", stored + 1000);
+        req.put("baseVersion", phoneVersion(s));
         check(f, call(f, s.access, req, Map.of("userId", s.userId)));
+    }
+
+    /** A change started from a version the owner's reset has since replaced. */
+    @Test
+    void pinVersionConflict() {
+        StaffFixture s = sharedPhone();
+        int before = phoneVersion(s);
+        given().auth().oauth2(s.owner.access()).contentType(ContentType.JSON).body(Map.of("pin", "7305"))
+                .post("/v1/shops/" + s.owner.shopId + "/devices/" + s.deviceId + "/sellers/" + s.userId + "/pin")
+                .then().statusCode(204);
+        ObjectNode f = load("errors/pin_version_conflict.json");
+        ObjectNode req = request(f, AuthApi.ChangedSellerPin.class);
+        req.put("shopId", s.owner.shopId.toString());
+        req.put("baseVersion", before);
+        check(f, call(f, s.access, req, Map.of("userId", s.userId)));
+    }
+
+    int phoneVersion(StaffFixture s) {
+        return given().auth().oauth2(s.access).queryParam("shopId", s.owner.shopId.toString())
+                .get("/v1/device/sellers").then().statusCode(200).extract().jsonPath().getInt("sellers[0].pinVersion");
     }
 
     @Test

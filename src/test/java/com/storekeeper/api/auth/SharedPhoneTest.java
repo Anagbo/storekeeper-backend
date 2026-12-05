@@ -88,11 +88,26 @@ class SharedPhoneTest {
                     .get("/v1/device/sellers").then().statusCode(200).extract().asString());
         }
 
-        Response changeOnPhone(String userId, SellerPins.Hashed h, long updatedAt) {
+        Response changeOnPhone(String userId, SellerPins.Hashed h, Integer baseVersion) {
+            Map<String, Object> body = new java.util.HashMap<>(Map.of("shopId", shopId.toString(), "salt", h.salt(),
+                    "hash", h.hash()));
+            body.put("baseVersion", baseVersion);
+            return changeOnPhone(userId, body);
+        }
+
+        Response changeOnPhone(String userId, Map<String, Object> body) {
             return given().header("X-Forwarded-For", client.ip).auth().oauth2(staff.access)
-                    .contentType(ContentType.JSON)
-                    .body(Map.of("shopId", shopId.toString(), "salt", h.salt(), "hash", h.hash(), "updatedAt", updatedAt))
-                    .post("/v1/device/sellers/" + userId + "/pin");
+                    .contentType(ContentType.JSON).body(body).post("/v1/device/sellers/" + userId + "/pin");
+        }
+
+        /** Kofi's seller row as the phone gets it. */
+        JsonNode kofiOnPhone() {
+            for (JsonNode seller : phoneView().get("sellers")) {
+                if (seller.get("userId").asText().equals(kofi)) {
+                    return seller;
+                }
+            }
+            throw new AssertionError("Kofi is not on the phone's list");
         }
 
         /** Shared on, Kofi on the list with a PIN. */
@@ -172,11 +187,37 @@ class SharedPhoneTest {
 
     @Test
     void aPlanWithoutManageStaffRefusesWithNotInPlan() {
-        Shop s = new Shop();
+        Shop s = new Shop().ready();
         TestPlans.give(PlansAuthTest.owner(s.owner), TestPlans.allBut(Capability.MANAGE_STAFF), "{}");
-        for (Function<String, ValidatableResponse> call : ownerCalls(s)) {
+        List<Function<String, ValidatableResponse>> granting = List.of(
+                s::view,
+                a -> s.shared(a, true),
+                a -> s.add(a, s.staff.userId),
+                a -> s.pin(a, s.kofi, RESET_PIN));
+        for (Function<String, ValidatableResponse> call : granting) {
             call.apply(s.owner.access()).statusCode(403).body("error", org.hamcrest.Matchers.equalTo("not_in_plan"));
         }
+        // Nothing changed: Kofi still on the list with the first PIN.
+        assertTrue(SellerPins.matches(PIN, s.kofiOnPhone().get("salt").asText(), s.kofiOnPhone().get("hash").asText()));
+    }
+
+    /** Taking access away is never refused for plan reasons. */
+    @Test
+    void sharedOffAndSellerRemovalWorkOnAPlanWithoutManageStaff() {
+        Shop s = new Shop().ready();
+        TestPlans.give(PlansAuthTest.owner(s.owner), TestPlans.allBut(Capability.MANAGE_STAFF), "{}");
+        s.remove(s.owner.access(), s.kofi).statusCode(204);
+        s.remove(s.owner.access(), s.kofi).statusCode(404); // still the other checks
+        s.shared(s.owner.access(), false).statusCode(204);
+        s.shared(s.owner.access(), true).statusCode(403).body("error", org.hamcrest.Matchers.equalTo("not_in_plan"));
+        JsonNode phone = s.phoneView();
+        assertFalse(phone.get("shared").asBoolean());
+        // Still owner only, plan or not.
+        s.shared(s.staff.access, false).statusCode(403);
+        s.remove(s.staff.access, s.kofi).statusCode(403);
+        // Staff removal stays plan-free too.
+        given().auth().oauth2(s.owner.access()).post("/v1/shops/" + s.shopId + "/staff/" + s.kofi + "/remove")
+                .then().statusCode(204);
     }
 
     @Test
@@ -218,6 +259,24 @@ class SharedPhoneTest {
         s.remove(s.owner.access(), s.kofi).statusCode(404);
         assertEquals(List.of(s.staff.userId), json(s.view(s.owner.access()).extract().asString())
                 .get("sellers").findValuesAsText("userId"));
+    }
+
+    @Test
+    void aRemovedSellerLeavesThePhoneAndComesBackWithNoPin() {
+        Shop s = new Shop().ready();
+        int before = s.kofiOnPhone().get("pinVersion").asInt();
+        s.remove(s.owner.access(), s.kofi).statusCode(204);
+        assertEquals(0, s.phoneView().get("sellers").size(), "the phone stops offering a removed seller");
+        assertEquals(0, json(s.view(s.owner.access()).extract().asString()).get("sellers").size());
+        s.pin(s.owner.access(), s.kofi, RESET_PIN).statusCode(404);
+
+        s.add(s.owner.access(), s.kofi).statusCode(204);
+        JsonNode back = s.kofiOnPhone();
+        assertFalse(back.get("pinSet").asBoolean());
+        assertTrue(back.get("hash").isNull());
+        assertTrue(back.get("pinVersion").asInt() > before, "removal clears the PIN under a new version");
+        s.pin(s.owner.access(), s.kofi, RESET_PIN).statusCode(204);
+        assertTrue(s.kofiOnPhone().get("pinSet").asBoolean());
     }
 
     @Test
@@ -295,49 +354,91 @@ class SharedPhoneTest {
     }
 
     @Test
-    void thePhoneChangesASellerPinLastWriteWins() {
+    void aChangeFromTheCurrentVersionIsAccepted() {
         Shop s = new Shop().ready();
-        JsonNode k = s.phoneView().get("sellers").get(0);
-        long stored = k.get("updatedAt").asLong();
+        int base = s.kofiOnPhone().get("pinVersion").asInt();
+        assertEquals(1, base);
         SellerPins.Hashed mine = SellerPins.hash(PHONE_PIN);
 
-        JsonNode ok = json(s.changeOnPhone(s.kofi, mine, stored + 1000).then().statusCode(200).extract().asString());
-        assertTrue(ok.get("applied").asBoolean());
-        assertEquals(2, ok.get("pinVersion").asInt());
-        assertEquals(stored + 1000, ok.get("updatedAt").asLong());
-        JsonNode k2 = s.phoneView().get("sellers").get(0);
+        JsonNode ok = json(s.changeOnPhone(s.kofi, mine, base).then().statusCode(200).extract().asString());
+        assertEquals(List.of("pinVersion", "userId"), names(ok));
+        assertEquals(s.kofi, ok.get("userId").asText());
+        assertEquals(base + 1, ok.get("pinVersion").asInt());
+        JsonNode k2 = s.kofiOnPhone();
+        assertEquals(base + 1, k2.get("pinVersion").asInt());
         assertEquals(mine.hash(), k2.get("hash").asText());
         assertEquals(mine.salt(), k2.get("salt").asText());
         assertTrue(SellerPins.matches(PHONE_PIN, k2.get("salt").asText(), k2.get("hash").asText()));
+        assertFalse(k2.has("updatedAt"), "the phone's list carries no time");
 
-        // An older or equal write is not kept.
-        SellerPins.Hashed older = SellerPins.hash("2468");
-        for (long at : List.of(stored + 500, stored + 1000)) {
-            JsonNode no = json(s.changeOnPhone(s.kofi, older, at).then().statusCode(200).extract().asString());
-            assertFalse(no.get("applied").asBoolean());
-            assertEquals(2, no.get("pinVersion").asInt());
-            assertEquals(stored + 1000, no.get("updatedAt").asLong());
-        }
-        assertEquals(mine.hash(), s.phoneView().get("sellers").get(0).get("hash").asText());
+        // A second change from the version just returned is accepted too.
+        SellerPins.Hashed again = SellerPins.hash("2468");
+        assertEquals(base + 2, json(s.changeOnPhone(s.kofi, again, base + 1).then().statusCode(200).extract()
+                .asString()).get("pinVersion").asInt());
+    }
 
-        // The owner's reset wins over the phone's earlier change.
+    /** The owner resets while the phone holds an older version: the phone's change is refused, the owner's PIN stays. */
+    @Test
+    void aChangeFromAStaleVersionIsRefusedAfterAnOwnerReset() {
+        Shop s = new Shop().ready();
+        int stale = s.kofiOnPhone().get("pinVersion").asInt();
         s.pin(s.owner.access(), s.kofi, RESET_PIN).statusCode(204);
-        assertEquals(3, s.phoneView().get("sellers").get(0).get("pinVersion").asInt());
+        JsonNode reset = s.kofiOnPhone();
+        assertEquals(stale + 1, reset.get("pinVersion").asInt());
+
+        SellerPins.Hashed mine = SellerPins.hash(PHONE_PIN);
+        // Also a base version above the stored one (the phone's data is wrong): download again.
+        for (int base : List.of(stale, stale + 5)) {
+            s.changeOnPhone(s.kofi, mine, base).then().statusCode(409)
+                    .body("error", org.hamcrest.Matchers.equalTo("pin_version_conflict"));
+        }
+        JsonNode after = s.kofiOnPhone();
+        assertEquals(stale + 1, after.get("pinVersion").asInt(), "nothing changed");
+        assertEquals(reset.get("hash").asText(), after.get("hash").asText());
+        assertTrue(SellerPins.matches(RESET_PIN, after.get("salt").asText(), after.get("hash").asText()),
+                "the owner's PIN still works");
+        assertFalse(SellerPins.matches(PHONE_PIN, after.get("salt").asText(), after.get("hash").asText()));
+
+        // After downloading again the seller can change it from the new version.
+        s.changeOnPhone(s.kofi, mine, after.get("pinVersion").asInt()).then().statusCode(200);
+        assertTrue(SellerPins.matches(PHONE_PIN, s.kofiOnPhone().get("salt").asText(),
+                s.kofiOnPhone().get("hash").asText()));
+    }
+
+    /** No phone clock: an updatedAt from an old phone is ignored, and the stored time is the server's. */
+    @Test
+    void noPhoneClockIsUsed() {
+        assertEquals(List.of("shopId", "baseVersion", "salt", "hash"),
+                java.util.Arrays.stream(AuthApi.ChangedSellerPin.class.getRecordComponents())
+                        .map(java.lang.reflect.RecordComponent::getName).toList());
+        Shop s = new Shop().ready();
+        int base = s.kofiOnPhone().get("pinVersion").asInt();
+        for (long phoneTime : List.of(1_000_000L, System.currentTimeMillis() + 30 * 86_400_000L)) {
+            SellerPins.Hashed h = SellerPins.hash(PHONE_PIN);
+            java.time.Instant before = java.time.Instant.now();
+            Map<String, Object> body = Map.of("shopId", s.shopId.toString(), "baseVersion", base, "salt", h.salt(),
+                    "hash", h.hash(), "updatedAt", phoneTime);
+            base = json(s.changeOnPhone(s.kofi, body).then().statusCode(200).extract().asString())
+                    .get("pinVersion").asInt();
+            java.time.Instant stored = storedUpdatedAt(s, s.kofi);
+            assertFalse(stored.isBefore(before.minusSeconds(5)) || stored.isAfter(java.time.Instant.now().plusSeconds(5)),
+                    "stored " + stored + ", not the server's time");
+        }
     }
 
     @Test
     void aPinChangeFromThePhoneIsChecked() {
         Shop s = new Shop().ready();
-        long at = s.phoneView().get("sellers").get(0).get("updatedAt").asLong() + 1000;
+        int at = s.kofiOnPhone().get("pinVersion").asInt();
         SellerPins.Hashed h = SellerPins.hash(PHONE_PIN);
         Map<String, SellerPins.Hashed> bad = Map.of(
                 "invalid_salt", new SellerPins.Hashed("AQID", h.hash()),
                 "invalid_hash", new SellerPins.Hashed(h.salt(), h.salt()));
         bad.forEach((code, b) -> s.changeOnPhone(s.kofi, b, at).then().statusCode(400)
                 .body("error", org.hamcrest.Matchers.equalTo(code)));
-        for (long when : List.of(1_000_000L, System.currentTimeMillis() + 3 * 86_400_000L)) {
-            s.changeOnPhone(s.kofi, h, when).then().statusCode(400)
-                    .body("error", org.hamcrest.Matchers.equalTo("invalid_updatedAt"));
+        for (Integer base : java.util.Arrays.asList(null, -1)) {
+            s.changeOnPhone(s.kofi, h, base).then().statusCode(400)
+                    .body("error", org.hamcrest.Matchers.equalTo("invalid_baseVersion"));
         }
         // Not on the list, and on the list without a first PIN.
         s.changeOnPhone(UUID.randomUUID().toString(), h, at).then().statusCode(404);
@@ -373,37 +474,85 @@ class SharedPhoneTest {
         assertEquals(s.kofi, s.pulled(payment.get("id").asText()).get("soldBy").asText());
     }
 
+    /** Only a stranger is refused: never on this phone's list in this shop. */
     @Test
     void soldByAStrangerIsRejected() {
         Shop s = new Shop().ready();
         StaffFixture elsewhere = StaffFixture.create(client);
-        for (String stranger : List.of(UUID.randomUUID().toString(), elsewhere.userId, s.staff.userId)) {
+        // A seller on another shop's phone list.
+        String elsewhereBase = "/v1/shops/" + elsewhere.owner.shopId + "/devices/" + elsewhere.deviceId;
+        given().auth().oauth2(elsewhere.owner.access()).contentType(ContentType.JSON)
+                .body(Map.of("userId", elsewhere.userId)).post(elsewhereBase + "/sellers").then().statusCode(204);
+        String ownerId = (String) s.owner.session.get("userId");
+        for (String stranger : List.of(UUID.randomUUID().toString(), elsewhere.userId, ownerId)) {
             assertEquals(List.of("invalid_soldBy"), reasons(s.push(s.staff.access, s.sale(stranger))), stranger);
         }
     }
 
+    /** soldBy equal to the signed-in account is always accepted, listed or not, shared or not. */
     @Test
-    void soldByARemovedSellerIsRejectedButARepeatIsKept() {
-        Shop s = new Shop().ready();
-        ObjectNode before = s.sale(s.kofi);
-        assertEquals(List.of(), reasons(s.push(s.staff.access, before)));
-        s.remove(s.owner.access(), s.kofi).statusCode(204);
-        assertEquals(List.of("invalid_soldBy"), reasons(s.push(s.staff.access, s.sale(s.kofi))));
-        // The phone did not get the answer and sends the accepted sale again.
-        JsonNode again = s.push(s.staff.access, before);
-        assertEquals(1, again.get("acceptedIds").size(), again.toString());
-        assertEquals(before.get("id").asText(), again.get("acceptedIds").get(0).asText());
+    void soldByTheActorIsAlwaysAccepted() {
+        Shop s = new Shop().ready(); // staff is not on the list
+        ObjectNode sale = s.sale(s.staff.userId);
+        assertEquals(List.of(), reasons(s.push(s.staff.access, sale)));
+        assertEquals(s.staff.userId, s.pulled(sale.get("id").asText()).get("soldBy").asText());
+        s.shared(s.owner.access(), false).statusCode(204);
+        assertEquals(List.of(), reasons(s.push(s.staff.access, s.sale(s.staff.userId))));
+        String ownerId = (String) s.owner.session.get("userId");
+        assertEquals(List.of(), reasons(s.push(s.owner.access(), s.sale("sale", ownerId, ownerId))));
     }
 
+    /** A sale made before the owner took the seller off the list, sent after: accepted. New ones still go through the phone, which no longer offers them. */
     @Test
-    void onAPhoneThatIsNotSharedSoldByMustBeTheActor() {
+    void aRemovedSellersEarlierUnsentSaleIsAccepted() {
+        Shop s = new Shop().ready();
+        ObjectNode sent = s.sale(s.kofi);
+        ObjectNode unsent = s.sale(s.kofi);
+        ObjectNode unsentPayment = s.event("payment", s.staff.userId, s.kofi);
+        assertEquals(List.of(), reasons(s.push(s.staff.access, sent)));
+        s.remove(s.owner.access(), s.kofi).statusCode(204);
+        assertEquals(0, s.phoneView().get("sellers").size());
+        JsonNode res = s.push(s.staff.access, unsent, unsentPayment);
+        assertEquals(List.of(), reasons(res));
+        assertEquals(2, res.get("acceptedIds").size(), res.toString());
+        assertEquals(s.kofi, s.pulled(unsent.get("id").asText()).get("soldBy").asText());
+        // A repeat of the sale already accepted is kept too.
+        JsonNode again = s.push(s.staff.access, sent);
+        assertEquals(1, again.get("acceptedIds").size(), again.toString());
+        assertEquals(sent.get("id").asText(), again.get("acceptedIds").get(0).asText());
+    }
+
+    /** Also once the seller was removed from the shop itself. */
+    @Test
+    void aSellerRemovedFromTheShopKeepsTheirEarlierSales() {
+        Shop s = new Shop().ready();
+        ObjectNode unsent = s.sale(s.kofi);
+        given().auth().oauth2(s.owner.access()).post("/v1/shops/" + s.shopId + "/staff/" + s.kofi + "/remove")
+                .then().statusCode(204);
+        assertEquals(List.of(), reasons(s.push(s.staff.access, unsent)));
+        assertEquals(s.kofi, s.pulled(unsent.get("id").asText()).get("soldBy").asText());
+    }
+
+    /** Shared switched off, then the phone sends a sale made while it was shared: accepted. */
+    @Test
+    void aSaleMadeWhileSharedIsAcceptedAfterSharedIsOff() {
+        Shop s = new Shop().ready();
+        ObjectNode old = s.sale(s.kofi);
+        s.shared(s.owner.access(), false).statusCode(204);
+        assertEquals(List.of(), reasons(s.push(s.staff.access, old)));
+        assertEquals(s.kofi, s.pulled(old.get("id").asText()).get("soldBy").asText());
+        // A stranger is still refused on a phone that is not shared.
+        assertEquals(List.of("invalid_soldBy"), reasons(s.push(s.staff.access, s.sale(UUID.randomUUID().toString()))));
+    }
+
+    /** On a phone that was never shared nobody but the actor was ever chosen; a listed seller is still not a stranger. */
+    @Test
+    void onAPhoneThatWasNeverSharedOnlyTheActorOrAListedPersonPasses() {
         Shop s = new Shop();
-        s.add(s.owner.access(), s.kofi).statusCode(204); // listed, but the phone is not shared
         assertEquals(List.of(), reasons(s.push(s.staff.access, s.sale(s.staff.userId))));
         assertEquals(List.of("invalid_soldBy"), reasons(s.push(s.staff.access, s.sale(s.kofi))));
-        s.ready();
-        s.shared(s.owner.access(), false).statusCode(204);
-        assertEquals(List.of("invalid_soldBy"), reasons(s.push(s.staff.access, s.sale(s.kofi))));
+        s.add(s.owner.access(), s.kofi).statusCode(204);
+        assertEquals(List.of(), reasons(s.push(s.staff.access, s.sale(s.kofi))));
     }
 
     @Test
@@ -446,9 +595,30 @@ class SharedPhoneTest {
         d = device(s);
         assertFalse(d.get("shared").asBoolean());
         assertEquals(2, d.get("sellerCount").asInt());
+        s.remove(s.owner.access(), s.kofi).statusCode(204);
+        assertEquals(1, device(s).get("sellerCount").asInt(), "a removed seller is not counted");
     }
 
     // ---------------------------------------------------------------- helpers
+
+    /** The server's updated_at of one seller row of the till phone. */
+    private static java.time.Instant storedUpdatedAt(Shop s, String userId) {
+        io.agroal.api.AgroalDataSource ds = io.quarkus.arc.Arc.container().instance(io.agroal.api.AgroalDataSource.class)
+                .get();
+        try (java.sql.Connection c = ds.getConnection();
+                java.sql.PreparedStatement ps = c.prepareStatement("""
+                        SELECT updated_at FROM device_sellers WHERE device_id = ? AND shop_id = ? AND seller_user_id = ?""")) {
+            ps.setObject(1, s.phone);
+            ps.setObject(2, s.shopId);
+            ps.setObject(3, UUID.fromString(userId));
+            try (java.sql.ResultSet rs = ps.executeQuery()) {
+                assertTrue(rs.next(), "no seller row");
+                return rs.getObject(1, java.time.OffsetDateTime.class).toInstant();
+            }
+        } catch (java.sql.SQLException e) {
+            throw new IllegalStateException(e);
+        }
+    }
 
     private static JsonNode device(Shop s) {
         JsonNode list = json(given().auth().oauth2(s.owner.access()).get("/v1/devices").then().statusCode(200)

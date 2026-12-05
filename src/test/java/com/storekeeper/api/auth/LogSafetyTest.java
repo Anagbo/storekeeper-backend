@@ -159,18 +159,19 @@ class LogSafetyTest {
                     .get("/v1/device/sellers").then().statusCode(200).extract().jsonPath().getMap("sellers[0]");
             secrets.addAll(List.of((String) seller.get("salt"), (String) seller.get("hash")));
         }
-        long at = given().auth().oauth2(s.access).queryParam("shopId", s.owner.shopId.toString())
-                .get("/v1/device/sellers").then().extract().jsonPath().getLong("sellers[0].updatedAt");
+        int version = given().auth().oauth2(s.access).queryParam("shopId", s.owner.shopId.toString())
+                .get("/v1/device/sellers").then().extract().jsonPath().getInt("sellers[0].pinVersion");
         SellerPins.Hashed mine = SellerPins.hash("8046");
-        for (long when : List.of(at + 1000, at)) { // kept, then an older one not kept
+        // Kept, then the same base version again: refused with pin_version_conflict.
+        for (int status : List.of(200, 409)) {
             given().header("X-Forwarded-For", client.ip).auth().oauth2(s.access).contentType(ContentType.JSON)
-                    .body(Map.of("shopId", s.owner.shopId.toString(), "salt", mine.salt(), "hash", mine.hash(),
-                            "updatedAt", when))
-                    .post("/v1/device/sellers/" + s.userId + "/pin").then().statusCode(200);
+                    .body(Map.of("shopId", s.owner.shopId.toString(), "baseVersion", version, "salt", mine.salt(),
+                            "hash", mine.hash()))
+                    .post("/v1/device/sellers/" + s.userId + "/pin").then().statusCode(status);
         }
         given().header("X-Forwarded-For", client.ip).auth().oauth2(s.access).contentType(ContentType.JSON)
-                .body(Map.of("shopId", s.owner.shopId.toString(), "salt", mine.salt(), "hash", "bad" + mine.hash(),
-                        "updatedAt", at + 2000))
+                .body(Map.of("shopId", s.owner.shopId.toString(), "baseVersion", version + 1, "salt", mine.salt(),
+                        "hash", "bad" + mine.hash()))
                 .post("/v1/device/sellers/" + s.userId + "/pin").then().statusCode(400);
         secrets.addAll(List.of(mine.salt(), mine.hash()));
 
