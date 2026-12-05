@@ -86,7 +86,8 @@ public final class SecretHash {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(b);
     }
 
-    private static byte[] pbkdf2(String secret, byte[] salt, int iterations) {
+    /** PBKDF2-HMAC-SHA256 with a 32-byte key; also used by {@link SellerPins}. */
+    static byte[] pbkdf2(String secret, byte[] salt, int iterations) {
         PBEKeySpec spec = new PBEKeySpec(secret.toCharArray(), salt, iterations, KEY_BITS);
         try {
             return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();

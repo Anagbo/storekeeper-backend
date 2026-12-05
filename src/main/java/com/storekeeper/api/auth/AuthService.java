@@ -621,6 +621,8 @@ public class AuthService {
                     ON CONFLICT (user_id) DO UPDATE SET shop_id = EXCLUDED.shop_id, removed_at = EXCLUDED.removed_at""",
                     userId, shopId, now);
             revokeUserTokens(c, userId, now);
+            // Off every shared phone's seller list; added again, they start with no seller PIN.
+            Sql.update(c, "DELETE FROM device_sellers WHERE seller_user_id = ?", userId);
             List<UUID> devices = Sql.list(c, """
                     SELECT d.id FROM device d JOIN device_user du ON du.device_id = d.id
                     WHERE du.user_id = ? ORDER BY d.id FOR UPDATE OF d""", rs -> Sql.uuid(rs, "id"), userId);
@@ -655,6 +657,8 @@ public class AuthService {
                     toShopId, userId, shopId) == 0) {
                 throw new AuthFailure(404, "not_found");
             }
+            // A seller list belongs to one shop's phones.
+            Sql.update(c, "DELETE FROM device_sellers WHERE seller_user_id = ? AND shop_id = ?", userId, shopId);
             LOG.infof("owner %s moved salesperson %s from shop %s to shop %s", ownerId, userId, shopId, toShopId);
         } catch (SQLException e) {
             throw new IllegalStateException("move staff failed", e);
@@ -845,7 +849,7 @@ public class AuthService {
      * The owner's plan, after locking the owner's row so that two adds at once are counted one
      * after the other. 403 {@code not_in_plan} if the plan does not allow {@code needed}.
      */
-    private static Plan lockOwnerPlan(Connection c, UUID ownerId, Capability needed) throws SQLException {
+    static Plan lockOwnerPlan(Connection c, UUID ownerId, Capability needed) throws SQLException {
         Sql.one(c, "SELECT 1 FROM app_user WHERE id = ? FOR UPDATE", rs -> 1, ownerId);
         Plan plan = Plans.forUser(c, ownerId);
         if (!plan.allows(Set.of(needed))) {
@@ -855,7 +859,7 @@ public class AuthService {
         return plan;
     }
 
-    private static void requireOwnerOf(Connection c, UUID ownerId, UUID shopId) throws SQLException {
+    static void requireOwnerOf(Connection c, UUID ownerId, UUID shopId) throws SQLException {
         if (Sql.one(c, "SELECT 1 FROM membership WHERE user_id = ? AND shop_id = ? AND role = 'owner'", rs -> 1,
                 ownerId, shopId) == null) {
             throw new AuthFailure(403, "owner_only");

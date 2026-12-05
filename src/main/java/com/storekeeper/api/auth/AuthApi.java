@@ -146,6 +146,33 @@ public final class AuthApi {
     public record DeviceUser(String userId, String userName, String role, long lastLoginAt) {
     }
 
+    // ---------------------------------------------------------------- shared phone
+
+    /** Owner: switch "several people sell on this phone" on or off for one phone in one shop. */
+    public record SharedSetting(Boolean shared) {
+    }
+
+    /** Owner: put a salesperson of the shop on the phone's seller list. */
+    public record NewSeller(String userId) {
+    }
+
+    /** Owner: set or reset a seller's PIN (4 digits). The server hashes it and keeps only the hash. */
+    public record SellerPin(String pin) {
+        @Override
+        public String toString() {
+            return "SellerPin" + HIDDEN;
+        }
+    }
+
+    /** Owner's view of one phone in one shop: the setting and the seller list, never a hash. */
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    public record SharedPhone(String deviceId, String shopId, boolean shared, List<OwnerSeller> sellers) {
+    }
+
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    public record OwnerSeller(String userId, String name, boolean pinSet) {
+    }
+
     /**
      * Result of a device revoke: the caller's users whose sessions on it ended, and whether the
      * device itself is now blocked (only when no user of another shop is linked to it).

@@ -33,6 +33,9 @@ public class OwnerResource {
     @Inject
     AuthService auth;
 
+    @Inject
+    SharedPhones sharedPhones;
+
     @POST
     @Path("/shops")
     public Response addShop(AuthApi.NewShop body) {
@@ -87,6 +90,63 @@ public class OwnerResource {
         auth.resetStaffPin(owner.userId(), shop, AuthService.uuid(userId, "userId"), AuthResource.required(body));
         return Response.noContent().build();
     }
+
+    // ---------------------------------------------------------------- shared phone (manage_staff)
+
+    @GET
+    @Path("/shops/{shopId}/devices/{deviceId}/sellers")
+    public AuthApi.SharedPhone sharedPhone(@PathParam("shopId") String shopId, @PathParam("deviceId") String deviceId) {
+        UUID shop = AuthService.uuid(shopId, "shopId");
+        Caller owner = callers.requireOwnerOf(shop);
+        return sharedPhones.view(owner.userId(), shop, AuthService.uuid(deviceId, "deviceId"));
+    }
+
+    @POST
+    @Path("/shops/{shopId}/devices/{deviceId}/shared")
+    public Response setShared(@PathParam("shopId") String shopId, @PathParam("deviceId") String deviceId,
+            AuthApi.SharedSetting body) {
+        UUID shop = AuthService.uuid(shopId, "shopId");
+        Caller owner = callers.requireOwnerOf(shop);
+        sharedPhones.setShared(owner.userId(), shop, AuthService.uuid(deviceId, "deviceId"),
+                AuthResource.required(body));
+        return Response.noContent().build();
+    }
+
+    @POST
+    @Path("/shops/{shopId}/devices/{deviceId}/sellers")
+    public Response addSeller(@PathParam("shopId") String shopId, @PathParam("deviceId") String deviceId,
+            AuthApi.NewSeller body) {
+        UUID shop = AuthService.uuid(shopId, "shopId");
+        Caller owner = callers.requireOwnerOf(shop);
+        sharedPhones.addSeller(owner.userId(), shop, AuthService.uuid(deviceId, "deviceId"),
+                AuthResource.required(body));
+        return Response.noContent().build();
+    }
+
+    @POST
+    @Path("/shops/{shopId}/devices/{deviceId}/sellers/{userId}/remove")
+    @Consumes(MediaType.WILDCARD) // no body
+    public Response removeSeller(@PathParam("shopId") String shopId, @PathParam("deviceId") String deviceId,
+            @PathParam("userId") String userId) {
+        UUID shop = AuthService.uuid(shopId, "shopId");
+        Caller owner = callers.requireOwnerOf(shop);
+        sharedPhones.removeSeller(owner.userId(), shop, AuthService.uuid(deviceId, "deviceId"),
+                AuthService.uuid(userId, "userId"));
+        return Response.noContent().build();
+    }
+
+    @POST
+    @Path("/shops/{shopId}/devices/{deviceId}/sellers/{userId}/pin")
+    public Response setSellerPin(@PathParam("shopId") String shopId, @PathParam("deviceId") String deviceId,
+            @PathParam("userId") String userId, AuthApi.SellerPin body) {
+        UUID shop = AuthService.uuid(shopId, "shopId");
+        Caller owner = callers.requireOwnerOf(shop);
+        sharedPhones.setSellerPin(owner.userId(), shop, AuthService.uuid(deviceId, "deviceId"),
+                AuthService.uuid(userId, "userId"), AuthResource.required(body));
+        return Response.noContent().build();
+    }
+
+    // ---------------------------------------------------------------- devices
 
     @GET
     @Path("/devices")
