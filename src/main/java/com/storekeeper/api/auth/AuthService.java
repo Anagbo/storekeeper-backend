@@ -1,5 +1,7 @@
 package com.storekeeper.api.auth;
 
+import com.storekeeper.api.access.Plan;
+import com.storekeeper.api.access.Plans;
 import com.storekeeper.api.access.Role;
 import com.storekeeper.api.auth.AuthApi.Session;
 import io.agroal.api.AgroalDataSource;
@@ -413,8 +415,10 @@ public class AuthService {
                 : recoveryCode == null && Sql.one(c, "SELECT 1 FROM recovery_code WHERE user_id = ? AND used_at IS NULL",
                         rs -> 1, userId) == null;
         String name = Sql.one(c, "SELECT name FROM app_user WHERE id = ?", rs -> rs.getString(1), userId);
+        Plan plan = Plans.forUser(c, userId);
         return new Session(jwt.token(), jwt.expiresAt().toEpochMilli(), raw, expires.toEpochMilli(),
-                userId.toString(), name, access.role().claim(), access.shopIdTexts(), access.shops(),
+                userId.toString(), name, access.role().claim(), plan.effectiveNames(access.role()),
+                plan.sortedLimits(), plan.planId(), access.shopIdTexts(), access.shops(),
                 deviceId.toString(), recoveryCode, needsCode);
     }
 

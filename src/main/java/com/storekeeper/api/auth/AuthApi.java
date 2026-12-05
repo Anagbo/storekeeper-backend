@@ -2,6 +2,7 @@ package com.storekeeper.api.auth;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Request and response bodies of the sign-in endpoints. Times are epoch ms.
@@ -119,10 +120,14 @@ public final class AuthApi {
      * {@code recoveryCode} only after registration and recovery: show it once.
      * {@code needsRecoveryCode} only for an owner: true when they have no usable code (after a
      * support reset), so the app prompts them to make one.
+     * {@code capabilities} are what the person may do now (role AND plan), {@code limits} the
+     * plan's limits that are set ({@code {}} for the pilot plan) and {@code planId} the plan of
+     * the owner; {@code role} stays for older phones. All read again on every refresh.
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Session(String accessToken, long accessExpiresAt, String refreshToken, long refreshExpiresAt,
-            String userId, String name, String role, List<String> shopIds, List<Shop> shops, String deviceId,
+            String userId, String name, String role, List<String> capabilities, Map<String, Long> limits,
+            String planId, List<String> shopIds, List<Shop> shops, String deviceId,
             String recoveryCode,
             Boolean needsRecoveryCode) {
         @Override
