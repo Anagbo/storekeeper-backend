@@ -1,0 +1,14 @@
+{
+  "method": "POST",
+  "path": "/v1/shops",
+  "bearer": "owner",
+  "request": {
+    "shopId": "0193a8c0-0000-7000-8000-0000000000a2",
+    "shopName": "Ama's Provisions Kejetia",
+    "country": "GH"
+  },
+  "status": 403,
+  "response": {
+    "error": "limit_reached"
+  }
+}

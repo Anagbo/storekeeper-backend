@@ -8,7 +8,8 @@ wire format and the merge rules.
 - `events/` – one file per event type (`transaction`, `payment`, `reminder`, `signature`, `stockEvent`, `attentionAck`).
 - `things/` – one file per thing kind (`product`, `customer`, `supplier`, `debt`, `shop`).
 - `batches/` – scenarios: a merge of two devices, a tombstone against an older update, cache fields that get stripped, a debt collection (payment and income pair).
-- `auth/` – one file per sign-in endpoint (`method`, `path`, `bearer` (`null`, `owner` or `salesperson`), `request`, `status`, `response`; `null` means no body), and `auth/errors/` one per error the client must handle (wrong PIN, locked, rate limited, revoked device, reused refresh token, unregistered shop, a user id that is taken, a staff phone that is in use, a new PIN that is the same as the current or temp one, `unauthorized` for a missing or invalid token, `forbidden` for a salesperson on an owner endpoint or a shop not in the token). Every error body is `{"error": "<code>"}`. `AuthContractTest` calls each endpoint with the request (ids, phones, PINs and tokens swapped for live ones) and checks the answer has exactly the fixture's status, field names and JSON types; values may differ, except an error's code, which must match. The tables are in `docs/auth.md`.
+- `capabilities.json` – capability names, the role table, limit names, plan reasons and which capability each record kind needs.
+- `auth/` – one file per sign-in endpoint (`method`, `path`, `bearer` (`null`, `owner` or `salesperson`), `request`, `status`, `response`; `null` means no body), and `auth/errors/` one per error the client must handle (wrong PIN, locked, rate limited, revoked device, reused refresh token, unregistered shop, a user id that is taken, a staff phone that is in use, a new PIN that is the same as the current or temp one, `not_in_plan` and `limit_reached` (see "Capabilities and plans"), `unauthorized` for a missing or invalid token, `forbidden` for a salesperson on an owner endpoint or a shop not in the token). Every error body is `{"error": "<code>"}`. `AuthContractTest` calls each endpoint with the request (ids, phones, PINs and tokens swapped for live ones) and checks the answer has exactly the fixture's status, field names and JSON types; values may differ, except an error's code, which must match. The tables are in `docs/auth.md`.
 
 Payload fields follow what the app stores. The server stores payloads as JSON and only checks
 times, money and `items_json`. Ids are fixed, so tests replace them (and `shopId`) with fresh
@@ -31,6 +32,29 @@ ones before pushing.
 
 10. **Sign-in sends the person's name.** Every session reply (register-shop, login, change-pin, recover-owner-pin, refresh) has a top-level `name` string: the signed-in account's display name (an owner's from register-shop, a salesperson's as the owner typed it, the new one after being added again). It is not a shop name (`shops[].name`). It is read again on every refresh.
 11. **A new PIN must differ.** `change-pin` with a `newPin` equal to `pin` (the current or temp PIN), or not exactly 6 digits, is `400 invalid_newPin` and changes nothing (`auth/errors/invalid_newPin.json`).
+
+## Decisions (owner, 5 Dec 2026)
+12. **Capabilities and plans.** What a person may do is a list of capabilities (role AND the plan of the shop's owner), sent in every session reply. The server decides and enforces; the app only asks `can(name)` and `limit(name)`. See "Capabilities and plans" below and `capabilities.json`.
+
+## Capabilities and plans
+`capabilities.json` is the machine-readable copy of this section: the list, the role table, the limit names, the reasons and the record kind mapping. The PWA copies it.
+
+**Capabilities** (22): `sell`, `take_debt_payment`, `view_today`, `view_today_spent`, `view_owed`, `manage_customers`, `delete_records`, `add_manual_debt`, `correct_debts`, `view_items`, `edit_items`, `set_costs`, `receive_stock`, `count_stock`, `record_expenses`, `view_suppliers`, `view_reports`, `view_profit`, `manage_staff`, `manage_shops`, `change_shop_settings`, `acknowledge_attention`. An unknown name is a no. Sign in, sign out and Today's selling on this phone are never gated.
+
+**Roles:** an owner has all 22. A salesperson has `sell`, `take_debt_payment`, `view_today`, `view_owed`, `manage_customers`, `view_items`, `receive_stock`: exactly what they could do before capabilities.
+
+**Plans** (one per owner account, covering all the owner's shops and salespersons; a salesperson's plan is the plan of the owner of their shop). A plan is data in the `plans` table: `planId`, the capabilities it allows (`"all"` or a list) and its limits (whole numbers; a missing limit is no limit). Effective capabilities = role capabilities AND plan capabilities. `sell` and `take_debt_payment` are never removed by a plan. Plans now: `pilot` (everything, no limits; every account has it), `free` and `paid` (the same as pilot until the owner decides their values). Limits: `max_salespersons` and `max_shops` are enforced; `history_days`, `max_items` and `max_customers` are reserved names, not enforced. A plan change counts on the server at once and reaches the phone at its next sign-in or refresh. Data already made is never deleted by a plan change; only new actions are refused.
+
+**Session reply** (register-shop, login, change-pin, recover-owner-pin, refresh), next to `role` (kept for older phones):
+- `capabilities`: list of names the person has now, in the order above.
+- `limits`: object of the plan's limits that are set, such as `{"max_shops": 1}`; `{}` for `pilot`.
+- `planId`: the plan of the owner, such as `"pilot"`.
+
+**Refusals.** The role is checked first, so a salesperson still gets `owner_only` for an owner's record; the plan comes after.
+- Push: a record whose capability the plan lacks is rejected with reason `not_in_plan`, in the normal 200 push reply like `owner_only` and `invalid_actor`. A record no capability covers (an unknown transaction type) is owner only and never refused by a plan.
+- Add a salesperson and add one again (`POST /v1/shops/{shopId}/staff`): `403 {"error": "not_in_plan"}` without `manage_staff`; `403 {"error": "limit_reached"}` when the owner already has `max_salespersons` salespersons across all their shops (`auth/errors/not_in_plan.json`).
+- Add a shop (`POST /v1/shops`): `403 {"error": "not_in_plan"}` without `manage_shops`; `403 {"error": "limit_reached"}` when the owner already owns `max_shops` shops (`auth/errors/limit_reached.json`).
+- Same status and body as `owner_only` on those endpoints. The other staff and device endpoints (list, remove, move, reset PIN, devices, revoke) are never refused by a plan, so an owner can always take access away. Pull is not gated by capability. With `pilot` nothing is ever refused.
 
 ## Rules
 - Money is integer minor units (pesewas). Every field whose name ends in `Pesewas` or `_pesewas`, plus `total_amount` and `installmentAmount`, must be an integer or null, at any depth, including in every line inside `items_json`. Otherwise the record is rejected (`non_integer_money`). An `items_json` that is not a string holding a JSON array of objects is `invalid`.
@@ -56,11 +80,11 @@ Response:
 ```json
 { "acceptedIds": ["uuid"], "rejected": [{ "id": "uuid", "reason": "conflict" }], "cursor": 123 }
 ```
-Reasons: `invalid`, `shop_not_allowed`, `shop_mismatch` (record shop is not the batch shop), `unknown_type`, `unknown_kind`, `future_time`, `non_integer_money`, `invalid_quantity`, `invalid_actor`, `owner_only` (see "What a salesperson may push"), `conflict`.
+Reasons: `invalid`, `shop_not_allowed`, `shop_mismatch` (record shop is not the batch shop), `unknown_type`, `unknown_kind`, `future_time`, `non_integer_money`, `invalid_quantity`, `invalid_actor`, `owner_only` (see "What a salesperson may push"), `not_in_plan` (see "Capabilities and plans"), `conflict`.
 `cursor` is the shop's latest seq after the batch. It is for information only: **the client never moves its pull cursor to the push cursor**, or records other devices pushed in between are skipped for good. Only a pull response moves the pull cursor.
 
 ### What a salesperson may push
-An owner may push everything. A salesperson may push only what is in this table; anything else is rejected with `owner_only`. The list lives in `RolePermissions.java`.
+An owner may push everything (within the plan). A salesperson may push only what is in this table; anything else is rejected with `owner_only`. Each record kind needs a capability (`capabilities.json`, `recordKinds`); a salesperson may push a record when the capabilities it needs are theirs. The mapping lives in `RolePermissions.java`.
 
 | Record | Salesperson |
 |---|---|

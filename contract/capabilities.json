@@ -1,0 +1,48 @@
+{
+  "capabilities": [
+    "sell", "take_debt_payment", "view_today", "view_today_spent", "view_owed", "manage_customers",
+    "delete_records", "add_manual_debt", "correct_debts", "view_items", "edit_items", "set_costs",
+    "receive_stock", "count_stock", "record_expenses", "view_suppliers", "view_reports", "view_profit",
+    "manage_staff", "manage_shops", "change_shop_settings", "acknowledge_attention"
+  ],
+  "roles": {
+    "owner": "all",
+    "salesperson": ["sell", "take_debt_payment", "view_today", "view_owed", "manage_customers", "view_items", "receive_stock"]
+  },
+  "neverRemovedByAPlan": ["sell", "take_debt_payment"],
+  "limits": {
+    "enforced": ["max_salespersons", "max_shops"],
+    "reserved": ["history_days", "max_items", "max_customers"]
+  },
+  "plans": {
+    "pilot": { "capabilities": "all", "limits": {} }
+  },
+  "reasons": {
+    "not_in_plan": "the plan of the shop's owner does not allow the capability this record or action needs",
+    "limit_reached": "the action would go above one of the plan's limits"
+  },
+  "recordKinds": {
+    "event/transaction/sale": "sell (correct_debts if an amount is negative)",
+    "event/transaction/installment_sale": "sell (correct_debts if an amount is negative)",
+    "event/transaction/installment_addon": "sell (correct_debts if an amount is negative)",
+    "event/transaction/income": "take_debt_payment (correct_debts if negative or adding to a debt)",
+    "event/payment": "take_debt_payment (correct_debts if negative or adding to a debt)",
+    "event/transaction/manual_debt": "add_manual_debt",
+    "event/transaction/debt_adjustment": "correct_debts",
+    "event/transaction/income_reversal": "correct_debts",
+    "event/transaction/expense": "record_expenses",
+    "event/transaction/supplier_payment": "record_expenses",
+    "event/reminder": "view_owed",
+    "event/signature": "sell (targetType transaction) or manage_customers (targetType debt)",
+    "event/stockEvent": "receive_stock (kind in, quantity above 0, no cost); set_costs (kind in with a cost); count_stock (anything else, plus set_costs with a cost)",
+    "event/attentionAck": "acknowledge_attention",
+    "any event reversing another": "correct_debts",
+    "thing/customer": "manage_customers; delete_records when deletedAt is set",
+    "thing/debt": "manage_customers; delete_records when deletedAt is set",
+    "thing/product": "edit_items; set_costs for cost fields; delete_records when deletedAt is set",
+    "thing/supplier": "record_expenses",
+    "thing/shop": "change_shop_settings",
+    "POST /v1/shops/{shopId}/staff": "manage_staff, limit max_salespersons",
+    "POST /v1/shops": "manage_shops, limit max_shops"
+  }
+}

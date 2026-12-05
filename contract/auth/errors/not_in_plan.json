@@ -1,0 +1,14 @@
+{
+  "method": "POST",
+  "path": "/v1/shops/{shopId}/staff",
+  "bearer": "owner",
+  "request": {
+    "name": "Kofi Boateng",
+    "phone": "+233208765432",
+    "tempPin": "305718"
+  },
+  "status": 403,
+  "response": {
+    "error": "not_in_plan"
+  }
+}
