@@ -1,0 +1,15 @@
+{
+  "method": "POST",
+  "path": "/v1/device/sellers/{userId}/pin",
+  "bearer": "salesperson",
+  "request": {
+    "shopId": "0193a8c0-0000-7000-8000-0000000000a1",
+    "baseVersion": 1,
+    "salt": "AQIDBAUGBwgJCgsMDQ4PEA==",
+    "hash": "P7ghPphJqpucO7bDzQ3J6CI0M7795h3o3f5kk7HVjmo="
+  },
+  "status": 409,
+  "response": {
+    "error": "pin_version_conflict"
+  }
+}

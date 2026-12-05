@@ -15,7 +15,8 @@
   "soldBy": {
     "allowedOn": ["event/transaction/sale", "event/transaction/installment_sale", "event/transaction/installment_addon",
       "event/transaction/income", "event/payment"],
+    "acceptedWhen": "absent or null; equal to actorId; or the person is or ever was on this phone's seller list in this shop (removed sellers, people since removed from the shop and a phone no longer shared included)",
     "reason": "invalid_soldBy",
-    "message": "This person is not on this phone's seller list."
+    "message": "This person was never on this phone's seller list."
   }
 }

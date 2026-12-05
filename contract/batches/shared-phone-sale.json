@@ -1,5 +1,5 @@
 {
-  "description": "A shared phone, signed in as the salesperson c2, with Kofi (c3) on its seller list. A sale stamped soldBy c3 is accepted and comes back on pull with soldBy; the same sale stamped soldBy c4, who is not on the list, is rejected with invalid_soldBy. actorId stays the signed-in account in both.",
+  "description": "A shared phone, signed in as the salesperson c2, with Kofi (c3) on its seller list. A sale stamped soldBy c3 is accepted and comes back on pull with soldBy; the same sale stamped soldBy c4, who was never on the list, is rejected with invalid_soldBy. actorId stays the signed-in account in both.",
   "phone": {
     "deviceId": "0193a8c0-0000-7000-8000-0000000000d2",
     "signedIn": "0193a8c0-0000-7000-8000-0000000000c2",

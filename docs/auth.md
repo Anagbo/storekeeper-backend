@@ -48,12 +48,12 @@ errors are `{"error": "<code>"}`; times are epoch milliseconds.
 | `GET /devices` | owner | devices with a user of the owner's shops: `{id, name, registeredAt, lastSeenAt, revokedAt, users: [{userId, userName, role, lastLoginAt}]}` |
 | `POST /devices/{id}/revoke` | owner | ends the sessions of the owner's shops' users on it; returns `{endedSessionsFor: [userIds], deviceBlocked}`; `deviceBlocked` is `false` while a user of another shop is linked; `404` if no user of the owner's shops is on it |
 | `GET /shops/{shopId}/devices/{deviceId}/sellers` | owner, `manage_staff` | shared phone: `{deviceId, shopId, shared, sellers: [{userId, name, pinSet}]}`, never a hash |
-| `POST /shops/{shopId}/devices/{deviceId}/shared` | owner, `manage_staff` | `{shared}`; off keeps the sellers |
+| `POST /shops/{shopId}/devices/{deviceId}/shared` | owner; `manage_staff` to switch on, any plan to switch off | `{shared}`; off keeps the sellers |
 | `POST /shops/{shopId}/devices/{deviceId}/sellers` | owner, `manage_staff` | `{userId}`, a salesperson of the shop |
-| `POST /shops/{shopId}/devices/{deviceId}/sellers/{userId}/remove` | owner, `manage_staff` | no body |
+| `POST /shops/{shopId}/devices/{deviceId}/sellers/{userId}/remove` | owner, any plan | no body; flags the seller as removed |
 | `POST /shops/{shopId}/devices/{deviceId}/sellers/{userId}/pin` | owner, `manage_staff` | `{pin}`, 4 digits; set or reset the seller PIN |
 | `GET /device/sellers?shopId=` | the phone itself (bearer) | its setting, the PIN hashing parameters and, while shared, its sellers with salt and hash |
-| `POST /device/sellers/{userId}/pin` | the phone itself (bearer) | `{shopId, salt, hash, updatedAt}`: a PIN the seller changed on the phone; last write wins |
+| `POST /device/sellers/{userId}/pin` | the phone itself (bearer) | `{shopId, baseVersion, salt, hash}`: a PIN the seller changed on the phone; refused with `pin_version_conflict` unless `baseVersion` is the stored `pinVersion` |
 
 ## Request and response shapes
 
@@ -84,9 +84,10 @@ Codes the client must handle:
 | `forbidden` | 403 | the token is valid but its role or shops do not allow the call: a salesperson token on an owner endpoint, or a `shopId` (path, query or push body) not in the token. Sync also sends it when the salesperson was removed or moved, or the device is blocked |
 | `owner_only` | 403 | the token says owner but the database no longer does. Treat it like `forbidden` |
 | `not_found` | 404 | reset-pin, staff remove and move: the user is not a salesperson of that shop; revoke: no user of the owner's shops is on that device; shared phone: no salesperson of the shop on that phone, or the person is not on its seller list |
-| `not_in_plan` | 403 | staff add and the shared-phone owner endpoints: the owner's plan lacks `manage_staff` (shop add: `manage_shops`) |
+| `not_in_plan` | 403 | staff add and the shared-phone owner endpoints (not switching shared off, not removing a seller): the owner's plan lacks `manage_staff` (shop add: `manage_shops`) |
 | `not_shared` | 403 | a seller PIN change from a phone that is not switched to shared |
 | `seller_pin_not_set` | 409 | a seller PIN change from the phone before the owner set a first PIN |
+| `pin_version_conflict` | 409 | a seller PIN change from the phone whose `baseVersion` is not the stored `pinVersion` (the owner set or reset the PIN since). Nothing changed: download `GET /v1/device/sellers` again |
 | `shop_not_registered` | 404 | `POST /v1/sync/push` for a shop that was never registered |
 | `registration_failed` | 409 | register-shop: the phone or the `shopId` already exists |
 | `user_id_taken` | 409 | register-shop: a user already has that `userId` |
@@ -247,7 +248,7 @@ No request body. Each item (every field always present; `null` where shown):
 | `lastSeenAt` | integer or null | set at registration, so always an integer in practice. Moves at sign-in, at refresh, and on a successful push or pull (at most once every 5 minutes) |
 | `revokedAt` | integer or null | set only when the device is blocked |
 | `shared` | boolean | "several people sell on this phone" is on in one of the owner's shops |
-| `sellerCount` | integer | people on its seller lists in the owner's shops (kept while `shared` is off) |
+| `sellerCount` | integer | people on its seller lists in the owner's shops, removed sellers not counted (kept while `shared` is off) |
 | `users` | object[] | latest sign-in first: `userId` string, `userName` string, `role` string (`owner` if the user owns any shop), `lastLoginAt` integer |
 
 Errors: `401 unauthorized`, `403 forbidden` (salesperson token), `403 owner_only`.
@@ -263,20 +264,20 @@ No request body (any or no `Content-Type`). Response:
 
 Errors: `401 unauthorized`, `400 invalid_deviceId` (path), `403 forbidden` (salesperson token), `403 owner_only`, `404 not_found`.
 
-### Shared phone: owner endpoints (bearer, owner of that shop, `manage_staff`)
+### Shared phone: owner endpoints (bearer, owner of that shop, `manage_staff` except to take access away)
 
-Rules in `contract/README.md` "Shared phone". Every one: `401 unauthorized`, `400 invalid_shopId|invalid_deviceId|invalid_userId` (path), `403 forbidden` (salesperson token, or `shopId` not in the token), `403 owner_only`, `403 not_in_plan` (the owner's plan lacks `manage_staff`), `404 not_found` (no salesperson of the shop signed in on that phone).
+Rules in `contract/README.md` "Shared phone". Every one: `401 unauthorized`, `400 invalid_shopId|invalid_deviceId|invalid_userId` (path), `403 forbidden` (salesperson token, or `shopId` not in the token), `403 owner_only`, `403 not_in_plan` (the owner's plan lacks `manage_staff`; never for switching shared off or removing a seller), `404 not_found` (no salesperson of the shop signed in on that phone).
 
-- `GET /v1/shops/{shopId}/devices/{deviceId}/sellers` → `200` `{deviceId, shopId, shared, sellers: [{userId, name, pinSet}]}`; sellers by name.
-- `POST /v1/shops/{shopId}/devices/{deviceId}/shared` `{"shared": boolean}` → `204`. `400 invalid_shared`.
-- `POST /v1/shops/{shopId}/devices/{deviceId}/sellers` `{"userId": string}` → `204`; twice changes nothing. `400 invalid_userId`; `404 not_found` when the user is not a salesperson of the shop.
-- `POST /v1/shops/{shopId}/devices/{deviceId}/sellers/{userId}/remove`, no body → `204`. `404 not_found` when not on the list.
+- `GET /v1/shops/{shopId}/devices/{deviceId}/sellers` → `200` `{deviceId, shopId, shared, sellers: [{userId, name, pinSet}]}`; sellers on the list now, by name.
+- `POST /v1/shops/{shopId}/devices/{deviceId}/shared` `{"shared": boolean}` → `204`. `400 invalid_shared`. `true` needs `manage_staff`; `false` works on any plan.
+- `POST /v1/shops/{shopId}/devices/{deviceId}/sellers` `{"userId": string}` → `204`; twice changes nothing; a removed seller comes back with no PIN. `400 invalid_userId`; `404 not_found` when the user is not a salesperson of the shop.
+- `POST /v1/shops/{shopId}/devices/{deviceId}/sellers/{userId}/remove`, no body → `204`, any plan. The row is flagged (`device_sellers.removed_at`), not deleted, and its seller PIN cleared with `pinVersion` up: off the lists the owner and the phone get, but `soldBy` on their earlier sales is still accepted. Staff remove and move flag the same way. `404 not_found` when not on the list.
 - `POST /v1/shops/{shopId}/devices/{deviceId}/sellers/{userId}/pin` `{"pin": "4 digits"}` → `204`. The server hashes it and keeps only the salt and hash; `pinVersion` goes up. `400 invalid_pin`; `404 not_found` when not on the list.
 
 ### Shared phone: the phone itself (bearer; the device is the one in the token)
 
-- `GET /v1/device/sellers?shopId=` → `200` `{deviceId, shopId, shared, pinHashing: {algorithm, iterations, saltBytes, hashBytes, encoding}, sellers: [{userId, name, pinSet, salt, hash, pinVersion, iterations, updatedAt}]}`. `sellers` is `[]` while `shared` is false. `salt` and `hash` are null while `pinSet` is false. Errors: `401 unauthorized`, `400 invalid_shopId`, `403 forbidden` (shop not in the token, removed salesperson, blocked device).
-- `POST /v1/device/sellers/{userId}/pin` `{shopId, salt, hash, updatedAt}` → `200` `{userId, applied, pinVersion, updatedAt}`. `salt` is base64 of 16 bytes, `hash` base64 of 32 bytes, `updatedAt` epoch ms (not before 2020, not more than a day ahead). Kept only when `updatedAt` is later than the stored one (`applied: true`, `pinVersion` up); otherwise `applied: false` and the stored values come back. Rate limited like sign-in (per IP and per signed-in phone number). Errors: `401 unauthorized`, `400 invalid_body|invalid_shopId|invalid_userId|invalid_salt|invalid_hash|invalid_updatedAt`, `403 forbidden`, `403 not_shared` (`contract/auth/errors/not_shared.json`), `404 not_found` (not on this phone's list), `409 seller_pin_not_set` (the owner has not set a first PIN), `429 too_many_attempts`.
+- `GET /v1/device/sellers?shopId=` → `200` `{deviceId, shopId, shared, pinHashing: {algorithm, iterations, saltBytes, hashBytes, encoding}, sellers: [{userId, name, pinSet, salt, hash, pinVersion, iterations}]}`. `sellers` is `[]` while `shared` is false; removed sellers are never in it. `salt` and `hash` are null while `pinSet` is false. Errors: `401 unauthorized`, `400 invalid_shopId`, `403 forbidden` (shop not in the token, removed salesperson, blocked device).
+- `POST /v1/device/sellers/{userId}/pin` `{shopId, baseVersion, salt, hash}` → `200` `{userId, pinVersion}`. `baseVersion` is the seller's `pinVersion` the phone started from (integer, 0 or more), `salt` base64 of 16 bytes, `hash` base64 of 32 bytes. When the stored `pinVersion` equals `baseVersion` the new salt and hash are kept and `pinVersion` goes up by one (the reply carries it); otherwise `409 pin_version_conflict` and nothing changes, so an owner's set or reset is never overwritten by a change the phone started before it. No phone time is read or kept (`updated_at` is server time; an `updatedAt` an older phone still sends is ignored). Rate limited like sign-in (per IP and per signed-in phone number). Errors: `401 unauthorized`, `400 invalid_body|invalid_shopId|invalid_userId|invalid_baseVersion|invalid_salt|invalid_hash`, `403 forbidden`, `403 not_shared` (`contract/auth/errors/not_shared.json`), `404 not_found` (not on this phone's list), `409 seller_pin_not_set` (the owner has not set a first PIN), `409 pin_version_conflict` (`contract/auth/errors/pin_version_conflict.json`), `429 too_many_attempts`.
 
 ### `GET /v1/version` (no bearer) → `200`
 

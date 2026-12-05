@@ -23,8 +23,7 @@
         "salt": "AQIDBAUGBwgJCgsMDQ4PEA==",
         "hash": "Lxzb3W3RugthZCLfRdjrGHqveXcdTKUHQLmbZARY/+A=",
         "pinVersion": 1,
-        "iterations": 20000,
-        "updatedAt": 1796025600000
+        "iterations": 20000
       }
     ]
   }
