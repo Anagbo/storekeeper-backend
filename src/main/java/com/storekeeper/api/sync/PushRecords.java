@@ -45,10 +45,18 @@ public final class PushRecords {
     public static final String INVALID_QUANTITY = "invalid_quantity";
     public static final String INVALID_ACTOR = "invalid_actor";
 
+    /** {@code soldBy} is not on this phone's seller list (or, on a phone that is not shared, not the actor). */
+    public static final String INVALID_SOLD_BY = "invalid_soldBy";
+
+    /** Transaction types that may carry {@code soldBy}; a {@code payment} event may too. */
+    public static final Set<String> SOLD_BY_TRANSACTIONS = Set.of("sale", "installment_sale", "installment_addon",
+            "income");
+
     /** The largest quantity of one item line, in thousandths of its unit. */
     public static final long MAX_QUANTITY_MILLI = 1_000_000_000L;
 
-    public record Event(UUID id, UUID shopId, UUID deviceId, UUID actorId, String type, int v,
+    /** {@code soldBy} is null when the record names no seller (the signed-in account sold). */
+    public record Event(UUID id, UUID shopId, UUID deviceId, UUID actorId, UUID soldBy, String type, int v,
             long createdAt, UUID reversalOf, ObjectNode payload) {
     }
 
@@ -103,7 +111,8 @@ public final class PushRecords {
             if (!RolePermissions.mayPushEvent(caller.role(), type, reversalOf, (ObjectNode) payload)) {
                 throw new Rejected(RolePermissions.OWNER_ONLY);
             }
-            return new Checked<>(rawId, new Event(id, shopId, deviceId, actorId, type, v.asInt(), createdAt,
+            UUID soldBy = soldBy(n, type, payload);
+            return new Checked<>(rawId, new Event(id, shopId, deviceId, actorId, soldBy, type, v.asInt(), createdAt,
                     reversalOf, (ObjectNode) payload), null);
         } catch (Rejected r) {
             return new Checked<>(rawId, null, r.reason);
@@ -291,6 +300,24 @@ public final class PushRecords {
             throw new Rejected(INVALID_ACTOR);
         }
         return actorId;
+    }
+
+    /**
+     * The record's {@code soldBy}, or null when absent or null. Only a sale-type record may carry
+     * one ({@link #SOLD_BY_TRANSACTIONS}, {@code payment}); elsewhere, or not a UUID, it is
+     * {@code invalid}. Whether the seller fits this phone is checked against the database later.
+     */
+    private static UUID soldBy(JsonNode n, String type, JsonNode payload) {
+        JsonNode v = n.get("soldBy");
+        if (v == null || v.isNull()) {
+            return null;
+        }
+        boolean allowed = type.equals("payment")
+                || type.equals("transaction") && SOLD_BY_TRANSACTIONS.contains(payload.path("type").asText());
+        if (!allowed) {
+            throw new Rejected(INVALID);
+        }
+        return uuid(n, "soldBy");
     }
 
     private static long notAhead(long t, Instant now) {

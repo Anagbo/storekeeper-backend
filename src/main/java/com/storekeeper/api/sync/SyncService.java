@@ -8,6 +8,7 @@ import com.storekeeper.api.access.Caller;
 import com.storekeeper.api.access.Plan;
 import com.storekeeper.api.access.Plans;
 import com.storekeeper.api.auth.AuthClock;
+import com.storekeeper.api.auth.SharedPhones;
 import com.storekeeper.api.sync.PushRecords.Checked;
 import com.storekeeper.api.sync.PushRecords.Event;
 import com.storekeeper.api.sync.PushRecords.Thing;
@@ -33,6 +34,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.jboss.logging.Logger;
 
@@ -58,8 +60,9 @@ public class SyncService {
     public record PushResult(List<String> acceptedIds, List<Rejection> rejected, long cursor) {
     }
 
-    public record PulledEvent(String id, String shopId, String deviceId, String actorId, String type, int v,
-            long createdAt, long receivedAt, String reversalOf, JsonNode payload, long seq) {
+    /** {@code soldBy} is null unless the record named a seller (shared phone). */
+    public record PulledEvent(String id, String shopId, String deviceId, String actorId, String soldBy, String type,
+            int v, long createdAt, long receivedAt, String reversalOf, JsonNode payload, long seq) {
     }
 
     /** Times are epoch ms; {@code deletedAt} is null unless the thing is a tombstone. */
@@ -85,12 +88,12 @@ public class SyncService {
         boolean hasMore = false;
         try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement("""
                 SELECT * FROM (
-                  (SELECT 'e' AS rec, seq, id, shop_id, device_id, actor_id, type AS name, v,
+                  (SELECT 'e' AS rec, seq, id, shop_id, device_id, actor_id, sold_by, type AS name, v,
                           payload AS body, NULL::jsonb AS field_clock, created_at, received_at, reversal_of,
                           NULL::timestamptz AS updated_at, NULL::timestamptz AS deleted_at
                    FROM event WHERE shop_id = ? AND seq > ? ORDER BY seq LIMIT ?)
                   UNION ALL
-                  (SELECT 't', seq, id, shop_id, NULL, NULL, kind, NULL,
+                  (SELECT 't', seq, id, shop_id, NULL, NULL, NULL, kind, NULL,
                           data, field_clock, NULL, NULL, NULL, updated_at, deleted_at
                    FROM thing WHERE shop_id = ? AND seq > ? ORDER BY seq LIMIT ?)
                 ) r ORDER BY seq LIMIT ?""")) {
@@ -119,7 +122,8 @@ public class SyncService {
                                 OwnerOnly.hideEventFields(name, payload);
                             }
                             events.add(new PulledEvent(rs.getString("id"), rs.getString("shop_id"),
-                                    rs.getString("device_id"), rs.getString("actor_id"), name, rs.getInt("v"),
+                                    rs.getString("device_id"), rs.getString("actor_id"), rs.getString("sold_by"),
+                                    name, rs.getInt("v"),
                                     ms(rs, "created_at"), ms(rs, "received_at"), rs.getString("reversal_of"),
                                     payload, seq));
                         }
@@ -179,8 +183,10 @@ public class SyncService {
             SyncAccess.require(c, caller, shopId);
             // The role was checked with each record (owner_only); the plan of the shop's owner comes after.
             Plan plan = Plans.forShop(c, shopId);
+            Sellers sellers = new Sellers(c, caller, shopId);
             for (Checked<Event> e : events) {
                 String reason = !e.ok() ? e.reason() : rejectPushedRecords ? DEV_FORCED_REJECTION
+                        : sellers.refuses(e.record()) && !identical(c, e.record()) ? PushRecords.INVALID_SOLD_BY
                         : !plan.allows(RolePermissions.neededForEvent(e.record().type(), e.record().reversalOf(),
                                 e.record().payload())) ? Plan.NOT_IN_PLAN
                         : applyEvent(c, e.record());
@@ -198,6 +204,36 @@ public class SyncService {
             return result;
         } catch (SQLException e) {
             throw new IllegalStateException("push failed", e);
+        }
+    }
+
+    /**
+     * Who may be named as {@code soldBy} on the pushing phone (the device in the token) in this
+     * shop. Absent is always fine. On a shared phone it must be on the phone's seller list; on any
+     * other phone it must be the actor. Read from the database only when a record names a seller.
+     */
+    private static final class Sellers {
+        private final Connection c;
+        private final Caller caller;
+        private final UUID shopId;
+        private Boolean shared;
+        private Set<UUID> ids;
+
+        Sellers(Connection c, Caller caller, UUID shopId) {
+            this.c = c;
+            this.caller = caller;
+            this.shopId = shopId;
+        }
+
+        boolean refuses(Event e) throws SQLException {
+            if (e.soldBy() == null) {
+                return false;
+            }
+            if (shared == null) {
+                shared = SharedPhones.shared(c, caller.deviceId(), shopId);
+                ids = shared ? SharedPhones.sellerIds(c, caller.deviceId(), shopId) : Set.of();
+            }
+            return shared ? !ids.contains(e.soldBy()) : !e.soldBy().equals(e.actorId());
         }
     }
 
@@ -239,28 +275,39 @@ public class SyncService {
     private String applyEvent(Connection c, Event e) throws SQLException {
         countStripped(e.type(), DeviceOnly.strip(e.payload()));
         try (PreparedStatement ps = c.prepareStatement("""
-                INSERT INTO event (id, shop_id, device_id, actor_id, type, v, payload, created_at, reversal_of, seq)
-                VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?::uuid, nextval('sync_seq'))
+                INSERT INTO event (id, shop_id, device_id, actor_id, type, v, payload, created_at, reversal_of, sold_by,
+                                   seq)
+                VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?::uuid, ?, nextval('sync_seq'))
                 ON CONFLICT (id) DO NOTHING""")) {
             bindEvent(ps, e, 1);
             if (ps.executeUpdate() == 1) {
                 return null;
             }
         }
-        try (PreparedStatement ps = c.prepareStatement("""
-                SELECT shop_id = ? AND device_id = ? AND actor_id = ? AND type = ? AND v = ?
-                       AND payload = ?::jsonb AND created_at = ? AND reversal_of IS NOT DISTINCT FROM ?::uuid
-                FROM event WHERE id = ?""")) {
-            bindEvent(ps, e, 0);
-            try (ResultSet rs = ps.executeQuery()) {
-                if (rs.next() && rs.getBoolean(1)) {
-                    return null;
-                }
-            }
+        if (identical(c, e)) {
+            return null;
         }
         LOG.warnf("rejected event %s for shop %s from device %s: id exists with different content",
                 e.id(), e.shopId(), e.deviceId());
         return PushRecords.CONFLICT;
+    }
+
+    /**
+     * True when this exact event is stored already. A repeat of an accepted push is accepted again,
+     * even if the seller it names has since left the phone's list.
+     */
+    private boolean identical(Connection c, Event e) throws SQLException {
+        DeviceOnly.strip(e.payload()); // as stored; stripping twice changes nothing
+        try (PreparedStatement ps = c.prepareStatement("""
+                SELECT shop_id = ? AND device_id = ? AND actor_id = ? AND type = ? AND v = ?
+                       AND payload = ?::jsonb AND created_at = ? AND reversal_of IS NOT DISTINCT FROM ?::uuid
+                       AND sold_by IS NOT DISTINCT FROM ?
+                FROM event WHERE id = ?""")) {
+            bindEvent(ps, e, 0);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() && rs.getBoolean(1);
+            }
+        }
     }
 
     /** Binds the event columns; with {@code idFirst = 1} the id leads, with 0 it trails. */
@@ -280,6 +327,11 @@ public class SyncService {
             ps.setNull(i++, Types.VARCHAR);
         } else {
             ps.setString(i++, e.reversalOf().toString());
+        }
+        if (e.soldBy() == null) {
+            ps.setNull(i++, Types.OTHER);
+        } else {
+            ps.setObject(i++, e.soldBy());
         }
         if (idFirst == 0) {
             ps.setObject(i, e.id());

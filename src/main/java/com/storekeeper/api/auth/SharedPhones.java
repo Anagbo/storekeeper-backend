@@ -271,7 +271,13 @@ public class SharedPhones {
                 .orElseThrow(() -> new AuthFailure(404, "not_found"));
     }
 
-    static boolean shared(Connection c, UUID deviceId, UUID shopId) throws SQLException {
+    /** The user ids on a phone's seller list in a shop (salespersons of the shop only); used by sync for soldBy. */
+    public static java.util.Set<UUID> sellerIds(Connection c, UUID deviceId, UUID shopId) throws SQLException {
+        return java.util.Set.copyOf(Sql.list(c, ACTIVE_SELLERS, rs -> Sql.uuid(rs, "seller_user_id"), deviceId, shopId));
+    }
+
+    /** True when the owner switched this phone to shared in this shop. */
+    public static boolean shared(Connection c, UUID deviceId, UUID shopId) throws SQLException {
         return Boolean.TRUE.equals(Sql.one(c, "SELECT shared FROM device_shop WHERE device_id = ? AND shop_id = ?",
                 rs -> rs.getBoolean(1), deviceId, shopId));
     }
