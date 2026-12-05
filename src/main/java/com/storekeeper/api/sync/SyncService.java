@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.storekeeper.api.access.Caller;
+import com.storekeeper.api.access.Plan;
+import com.storekeeper.api.access.Plans;
 import com.storekeeper.api.auth.AuthClock;
 import com.storekeeper.api.sync.PushRecords.Checked;
 import com.storekeeper.api.sync.PushRecords.Event;
@@ -175,12 +177,20 @@ public class SyncService {
             lockShop(c, shopId);
             requireRegisteredShop(c, shopId);
             SyncAccess.require(c, caller, shopId);
+            // The role was checked with each record (owner_only); the plan of the shop's owner comes after.
+            Plan plan = Plans.forShop(c, shopId);
             for (Checked<Event> e : events) {
-                String reason = !e.ok() ? e.reason() : rejectPushedRecords ? DEV_FORCED_REJECTION : applyEvent(c, e.record());
+                String reason = !e.ok() ? e.reason() : rejectPushedRecords ? DEV_FORCED_REJECTION
+                        : !plan.allows(RolePermissions.neededForEvent(e.record().type(), e.record().reversalOf(),
+                                e.record().payload())) ? Plan.NOT_IN_PLAN
+                        : applyEvent(c, e.record());
                 record(e.id(), reason, accepted, rejected);
             }
             for (Checked<Thing> t : things) {
-                String reason = !t.ok() ? t.reason() : rejectPushedRecords ? DEV_FORCED_REJECTION : applyThing(c, t.record());
+                String reason = !t.ok() ? t.reason() : rejectPushedRecords ? DEV_FORCED_REJECTION
+                        : !plan.allows(RolePermissions.neededForThing(t.record().kind(), t.record().changes()))
+                                ? Plan.NOT_IN_PLAN
+                        : applyThing(c, t.record());
                 record(t.id(), reason, accepted, rejected);
             }
             PushResult result = new PushResult(accepted, rejected, cursor(c, shopId));

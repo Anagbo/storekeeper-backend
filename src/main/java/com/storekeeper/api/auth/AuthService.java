@@ -1,5 +1,6 @@
 package com.storekeeper.api.auth;
 
+import com.storekeeper.api.access.Capability;
 import com.storekeeper.api.access.Plan;
 import com.storekeeper.api.access.Plans;
 import com.storekeeper.api.access.Role;
@@ -15,6 +16,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
@@ -438,12 +440,21 @@ public class AuthService {
             if (!hasRole(c, ownerId, Role.OWNER)) {
                 throw new AuthFailure(403, "owner_only");
             }
+            // The owner's row before the device's, the same order as sign-in, so the two cannot deadlock.
+            Sql.one(c, "SELECT 1 FROM app_user WHERE id = ? FOR UPDATE", rs -> 1, ownerId);
             requireUsableDevice(c, deviceId);
             if (Sql.one(c, """
                     SELECT 1 FROM refresh_token
                     WHERE user_id = ? AND device_id = ? AND revoked_at IS NULL AND rotated_at IS NULL
                       AND expires_at > ? LIMIT 1""", rs -> 1, ownerId, deviceId, now) == null) {
                 throw new AuthFailure(401, "unauthorized");
+            }
+            Plan plan = lockOwnerPlan(c, ownerId, Capability.MANAGE_SHOPS);
+            Long maxShops = plan.limits().get(Plan.MAX_SHOPS);
+            if (maxShops != null && Sql.one(c, "SELECT count(*) FROM membership WHERE user_id = ? AND role = 'owner'",
+                    rs -> rs.getLong(1), ownerId) >= maxShops) {
+                LOG.infof("owner %s refused a new shop: max_shops %d reached (plan %s)", ownerId, maxShops, plan.planId());
+                throw new AuthFailure(403, Plan.LIMIT_REACHED);
             }
             if (Sql.update(c, "INSERT INTO shop (id, name, country, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO NOTHING",
                     shopId, shopName, country, now) == 0) {
@@ -473,6 +484,17 @@ public class AuthService {
         Instant now = clock.now();
         try (Connection c = dataSource.getConnection()) {
             requireOwnerOf(c, ownerId, shopId);
+            Plan plan = lockOwnerPlan(c, ownerId, Capability.MANAGE_STAFF);
+            Long maxStaff = plan.limits().get(Plan.MAX_SALESPERSONS);
+            if (maxStaff != null && Sql.one(c, """
+                    SELECT count(*) FROM membership m
+                    WHERE m.role = 'salesperson' AND m.shop_id IN (
+                      SELECT o.shop_id FROM membership o WHERE o.user_id = ? AND o.role = 'owner')""",
+                    rs -> rs.getLong(1), ownerId) >= maxStaff) {
+                LOG.infof("owner %s refused a salesperson: max_salespersons %d reached (plan %s)", ownerId, maxStaff,
+                        plan.planId());
+                throw new AuthFailure(403, Plan.LIMIT_REACHED);
+            }
             UUID userId = UUID.randomUUID();
             boolean created = Sql.update(c, """
                     INSERT INTO app_user (id, phone, pin_hash, name, created_at, must_change_pin, role)
@@ -817,6 +839,20 @@ public class AuthService {
     private static boolean hasRole(Connection c, UUID userId, Role role) throws SQLException {
         return Sql.one(c, "SELECT 1 FROM membership WHERE user_id = ? AND role = ? LIMIT 1", rs -> 1,
                 userId, role.claim()) != null;
+    }
+
+    /**
+     * The owner's plan, after locking the owner's row so that two adds at once are counted one
+     * after the other. 403 {@code not_in_plan} if the plan does not allow {@code needed}.
+     */
+    private static Plan lockOwnerPlan(Connection c, UUID ownerId, Capability needed) throws SQLException {
+        Sql.one(c, "SELECT 1 FROM app_user WHERE id = ? FOR UPDATE", rs -> 1, ownerId);
+        Plan plan = Plans.forUser(c, ownerId);
+        if (!plan.allows(Set.of(needed))) {
+            LOG.infof("owner %s refused %s: not in plan %s", ownerId, needed.wireName(), plan.planId());
+            throw new AuthFailure(403, Plan.NOT_IN_PLAN);
+        }
+        return plan;
     }
 
     private static void requireOwnerOf(Connection c, UUID ownerId, UUID shopId) throws SQLException {

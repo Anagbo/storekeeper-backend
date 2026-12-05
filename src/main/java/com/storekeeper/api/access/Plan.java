@@ -14,6 +14,12 @@ import java.util.TreeMap;
  */
 public record Plan(String planId, Set<Capability> allowed, Map<String, Long> limits) {
 
+    /** Refusal reason: the record kind or action needs a capability the plan does not allow. */
+    public static final String NOT_IN_PLAN = "not_in_plan";
+
+    /** Refusal reason: the action would go above one of the plan's limits. */
+    public static final String LIMIT_REACHED = "limit_reached";
+
     /** The plan of every existing account: everything on, no limits. */
     public static final String PILOT = "pilot";
 
