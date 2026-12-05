@@ -137,4 +137,55 @@ class LogSafetyTest {
             }
         }
     }
+
+    /** Seller PINs: set, reset, changed on the phone, refused. No PIN, salt or hash in the log. */
+    @Test
+    void logsHoldNoSellerPinSaltOrHash() {
+        StaffFixture s = StaffFixture.create(client);
+        String base = "/v1/shops/" + s.owner.shopId + "/devices/" + s.deviceId;
+        String owner = s.owner.access();
+        given().auth().oauth2(owner).contentType(ContentType.JSON).body(Map.of("shared", true))
+                .post(base + "/shared").then().statusCode(204);
+        given().auth().oauth2(owner).contentType(ContentType.JSON).body(Map.of("userId", s.userId))
+                .post(base + "/sellers").then().statusCode(204);
+        List<String> pins = List.of("6813", "2957", "8046", "31975");
+        given().auth().oauth2(owner).contentType(ContentType.JSON).body(Map.of("pin", "31975"))
+                .post(base + "/sellers/" + s.userId + "/pin").then().statusCode(400); // 5 digits: refused
+        List<String> secrets = new ArrayList<>();
+        for (String pin : List.of("6813", "2957")) { // set, then reset
+            given().auth().oauth2(owner).contentType(ContentType.JSON).body(Map.of("pin", pin))
+                    .post(base + "/sellers/" + s.userId + "/pin").then().statusCode(204);
+            Map<String, Object> seller = given().auth().oauth2(s.access).queryParam("shopId", s.owner.shopId.toString())
+                    .get("/v1/device/sellers").then().statusCode(200).extract().jsonPath().getMap("sellers[0]");
+            secrets.addAll(List.of((String) seller.get("salt"), (String) seller.get("hash")));
+        }
+        long at = given().auth().oauth2(s.access).queryParam("shopId", s.owner.shopId.toString())
+                .get("/v1/device/sellers").then().extract().jsonPath().getLong("sellers[0].updatedAt");
+        SellerPins.Hashed mine = SellerPins.hash("8046");
+        for (long when : List.of(at + 1000, at)) { // kept, then an older one not kept
+            given().header("X-Forwarded-For", client.ip).auth().oauth2(s.access).contentType(ContentType.JSON)
+                    .body(Map.of("shopId", s.owner.shopId.toString(), "salt", mine.salt(), "hash", mine.hash(),
+                            "updatedAt", when))
+                    .post("/v1/device/sellers/" + s.userId + "/pin").then().statusCode(200);
+        }
+        given().header("X-Forwarded-For", client.ip).auth().oauth2(s.access).contentType(ContentType.JSON)
+                .body(Map.of("shopId", s.owner.shopId.toString(), "salt", mine.salt(), "hash", "bad" + mine.hash(),
+                        "updatedAt", at + 2000))
+                .post("/v1/device/sellers/" + s.userId + "/pin").then().statusCode(400);
+        secrets.addAll(List.of(mine.salt(), mine.hash()));
+
+        assertTrue(lines.stream().anyMatch(l -> l.contains("set the seller PIN")), "expected the owner's PIN line");
+        assertTrue(lines.stream().anyMatch(l -> l.contains("changed the seller PIN")), "expected the phone's PIN line");
+        for (String line : List.copyOf(lines)) {
+            for (String secret : secrets) {
+                assertFalse(line.contains(secret), "log line leaks a seller salt or hash: " + line);
+            }
+            // Short PINs could appear inside an id by chance, so ids are taken out first.
+            String bare = line.replaceAll("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", "");
+            for (String pin : pins) {
+                assertFalse(bare.matches("(?s).*(?<![0-9A-Za-z])" + pin + "(?![0-9A-Za-z]).*"),
+                        "log line leaks a seller PIN: " + line);
+            }
+        }
+    }
 }

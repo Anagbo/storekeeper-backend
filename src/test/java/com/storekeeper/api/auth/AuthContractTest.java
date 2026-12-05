@@ -222,6 +222,97 @@ class AuthContractTest {
         check(f, call(f, s.owner.access(), null, Map.of("id", s.deviceId.toString())));
     }
 
+    // ---------------------------------------------------------------- shared phone
+
+    /** A salesperson signed in on a shared phone, on its seller list with a PIN set by the owner. */
+    StaffFixture sharedPhone() {
+        StaffFixture s = StaffFixture.create(client);
+        String base = "/v1/shops/" + s.owner.shopId + "/devices/" + s.deviceId;
+        given().auth().oauth2(s.owner.access()).contentType(ContentType.JSON).body(Map.of("shared", true))
+                .post(base + "/shared").then().statusCode(204);
+        given().auth().oauth2(s.owner.access()).contentType(ContentType.JSON).body(Map.of("userId", s.userId))
+                .post(base + "/sellers").then().statusCode(204);
+        given().auth().oauth2(s.owner.access()).contentType(ContentType.JSON).body(Map.of("pin", "4821"))
+                .post(base + "/sellers/" + s.userId + "/pin").then().statusCode(204);
+        return s;
+    }
+
+    Map<String, String> phoneParams(StaffFixture s) {
+        return Map.of("shopId", s.owner.shopId.toString(), "deviceId", s.deviceId.toString(), "userId", s.userId);
+    }
+
+    @Test
+    void sharedPhoneView() {
+        StaffFixture s = sharedPhone();
+        ObjectNode f = load("shared-phone.json");
+        check(f, call(f, s.owner.access(), null, Map.of("shopId", s.owner.shopId.toString(),
+                "deviceId", s.deviceId.toString())));
+    }
+
+    @Test
+    void sharedPhoneSet() {
+        StaffFixture s = StaffFixture.create(client);
+        ObjectNode f = load("shared-phone-set.json");
+        ObjectNode req = request(f, AuthApi.SharedSetting.class);
+        check(f, call(f, s.owner.access(), req, Map.of("shopId", s.owner.shopId.toString(),
+                "deviceId", s.deviceId.toString())));
+    }
+
+    @Test
+    void sellerAdd() {
+        StaffFixture s = StaffFixture.create(client);
+        ObjectNode f = load("seller-add.json");
+        ObjectNode req = request(f, AuthApi.NewSeller.class);
+        req.put("userId", s.userId);
+        check(f, call(f, s.owner.access(), req, Map.of("shopId", s.owner.shopId.toString(),
+                "deviceId", s.deviceId.toString())));
+    }
+
+    @Test
+    void sellerRemove() {
+        StaffFixture s = sharedPhone();
+        ObjectNode f = load("seller-remove.json");
+        check(f, call(f, s.owner.access(), null, phoneParams(s)));
+    }
+
+    @Test
+    void sellerPinSet() {
+        StaffFixture s = sharedPhone();
+        ObjectNode f = load("seller-pin-set.json");
+        ObjectNode req = request(f, AuthApi.SellerPin.class);
+        check(f, call(f, s.owner.access(), req, phoneParams(s)));
+    }
+
+    @Test
+    void deviceSellers() {
+        StaffFixture s = sharedPhone();
+        ObjectNode f = load("device-sellers.json");
+        check(f, call(f, s.access, null, Map.of("shopId", s.owner.shopId.toString())));
+    }
+
+    @Test
+    void deviceSellerPin() {
+        StaffFixture s = sharedPhone();
+        long stored = given().auth().oauth2(s.access).queryParam("shopId", s.owner.shopId.toString())
+                .get("/v1/device/sellers").then().statusCode(200).extract().jsonPath().getLong("sellers[0].updatedAt");
+        ObjectNode f = load("device-seller-pin.json");
+        ObjectNode req = request(f, AuthApi.ChangedSellerPin.class);
+        req.put("shopId", s.owner.shopId.toString());
+        req.put("updatedAt", stored + 1000);
+        check(f, call(f, s.access, req, Map.of("userId", s.userId)));
+    }
+
+    @Test
+    void notShared() {
+        StaffFixture s = sharedPhone();
+        given().auth().oauth2(s.owner.access()).contentType(ContentType.JSON).body(Map.of("shared", false))
+                .post("/v1/shops/" + s.owner.shopId + "/devices/" + s.deviceId + "/shared").then().statusCode(204);
+        ObjectNode f = load("errors/not_shared.json");
+        ObjectNode req = request(f, AuthApi.ChangedSellerPin.class);
+        req.put("shopId", s.owner.shopId.toString());
+        check(f, call(f, s.access, req, Map.of("userId", s.userId)));
+    }
+
     @Test
     void version() {
         ObjectNode f = load("version.json");
