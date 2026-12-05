@@ -1,10 +1,13 @@
 package com.storekeeper.api.auth;
 
+import com.storekeeper.api.access.Caller;
 import com.storekeeper.api.access.Capability;
+import com.storekeeper.api.sync.PushRecords;
 import io.agroal.api.AgroalDataSource;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
+import jakarta.ws.rs.ForbiddenException;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Instant;
@@ -130,7 +133,8 @@ public class SharedPhones {
             throw AuthFailure.invalid("pin");
         }
         SellerPins.Hashed h = SellerPins.hash(r.pin());
-        Instant now = clock.now();
+        // Whole ms, the wire format, so the phone's updatedAt compares exactly.
+        Instant now = clock.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
         try (Connection c = dataSource.getConnection()) {
             requireOwnerAndPhone(c, ownerId, shopId, deviceId);
             requireSeller(c, deviceId, shopId, userId);
@@ -141,6 +145,98 @@ public class SharedPhones {
             LOG.infof("owner %s set the seller PIN of %s on device %s in shop %s", ownerId, userId, deviceId, shopId);
         } catch (SQLException e) {
             throw new IllegalStateException("set seller pin failed", e);
+        }
+    }
+
+    // ---------------------------------------------------------------- the phone itself
+
+    /**
+     * The calling phone's setting in one shop (the device in the token) and, only while it is
+     * shared, its sellers with salt and hash, so it can check seller PINs offline.
+     */
+    @Transactional
+    public AuthApi.PhoneSellers forPhone(Caller caller, UUID shopId) {
+        try (Connection c = dataSource.getConnection()) {
+            requireStillAllowed(c, caller, shopId);
+            boolean shared = shared(c, caller.deviceId(), shopId);
+            List<AuthApi.PhoneSeller> sellers = !shared ? List.of()
+                    : sellers(c, caller.deviceId(), shopId).stream().map(SharedPhones::forPhone).toList();
+            return new AuthApi.PhoneSellers(caller.deviceId().toString(), shopId.toString(), shared,
+                    AuthApi.PinHashing.CURRENT, sellers);
+        } catch (SQLException e) {
+            throw new IllegalStateException("phone sellers failed", e);
+        }
+    }
+
+    private static AuthApi.PhoneSeller forPhone(Seller s) {
+        return new AuthApi.PhoneSeller(s.userId().toString(), s.name(), s.pinSet(), s.salt(), s.hash(),
+                s.pinVersion(), SellerPins.ITERATIONS, s.updatedAt().toEpochMilli());
+    }
+
+    /**
+     * A seller changed their PIN on the phone: the new salt and hash it computed. Only on a shared
+     * phone (403 {@code not_shared}), for one of its sellers (404 {@code not_found}) whose first PIN
+     * the owner set (409 {@code seller_pin_not_set}). Last write wins by {@code updatedAt}: an
+     * older or equal one is not kept ({@code applied: false}) and the stored state comes back.
+     */
+    @Transactional
+    public AuthApi.SellerPinState changeFromPhone(Caller caller, UUID userId, AuthApi.ChangedSellerPin r) {
+        UUID shopId = AuthService.uuid(r.shopId(), "shopId");
+        if (!SellerPins.isBase64(r.salt(), SellerPins.SALT_BYTES)) {
+            throw AuthFailure.invalid("salt");
+        }
+        if (!SellerPins.isBase64(r.hash(), SellerPins.HASH_BYTES)) {
+            throw AuthFailure.invalid("hash");
+        }
+        Instant now = clock.now();
+        Long at = r.updatedAt();
+        if (at == null || at < PushRecords.MIN_TIME_MS
+                || at > now.toEpochMilli() + PushRecords.MAX_CLOCK_AHEAD.toMillis()) {
+            throw AuthFailure.invalid("updatedAt");
+        }
+        if (!caller.mayAccess(shopId)) {
+            throw new ForbiddenException("shop not allowed");
+        }
+        try (Connection c = dataSource.getConnection()) {
+            requireStillAllowed(c, caller, shopId);
+            UUID deviceId = caller.deviceId();
+            // Locks the setting row, so two changes for this phone are decided one after the other.
+            Boolean shared = Sql.one(c, "SELECT shared FROM device_shop WHERE device_id = ? AND shop_id = ? FOR UPDATE",
+                    rs -> rs.getBoolean(1), deviceId, shopId);
+            if (!Boolean.TRUE.equals(shared)) {
+                throw new AuthFailure(403, "not_shared");
+            }
+            Seller s = requireSeller(c, deviceId, shopId, userId);
+            if (!s.pinSet()) {
+                throw new AuthFailure(409, "seller_pin_not_set");
+            }
+            Instant when = Instant.ofEpochMilli(at);
+            if (!when.isAfter(s.updatedAt())) {
+                LOG.infof("device %s sent an older seller PIN for %s in shop %s: not kept", deviceId, userId, shopId);
+                return new AuthApi.SellerPinState(userId.toString(), false, s.pinVersion(),
+                        s.updatedAt().toEpochMilli());
+            }
+            Integer version = Sql.one(c, """
+                    UPDATE device_sellers SET salt = ?, hash = ?, pin_version = pin_version + 1, updated_at = ?
+                    WHERE device_id = ? AND shop_id = ? AND seller_user_id = ?
+                    RETURNING pin_version""", rs -> rs.getInt(1), r.salt(), r.hash(), when, deviceId, shopId, userId);
+            LOG.infof("device %s changed the seller PIN of %s in shop %s", deviceId, userId, shopId);
+            return new AuthApi.SellerPinState(userId.toString(), true, version, at);
+        } catch (SQLException e) {
+            throw new IllegalStateException("change seller pin failed", e);
+        }
+    }
+
+    /**
+     * 403 unless the caller still has their role in the shop and their device is not blocked (a
+     * token can be up to 15 minutes old), the same check as sync.
+     */
+    private static void requireStillAllowed(Connection c, Caller caller, UUID shopId) throws SQLException {
+        if (!caller.mayAccess(shopId) || Sql.one(c, """
+                SELECT 1 WHERE EXISTS (SELECT 1 FROM membership WHERE user_id = ? AND shop_id = ? AND role = ?)
+                  AND NOT EXISTS (SELECT 1 FROM device WHERE id = ? AND revoked_at IS NOT NULL)""",
+                rs -> 1, caller.userId(), shopId, caller.role().claim(), caller.deviceId()) == null) {
+            throw new ForbiddenException("access ended");
         }
     }
 

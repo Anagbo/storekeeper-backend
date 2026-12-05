@@ -173,6 +173,46 @@ public final class AuthApi {
     public record OwnerSeller(String userId, String name, boolean pinSet) {
     }
 
+    /** Seller PIN hashing parameters ({@link SellerPins}), so the phone can check a PIN offline. */
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    public record PinHashing(String algorithm, int iterations, int saltBytes, int hashBytes, String encoding) {
+        static final PinHashing CURRENT = new PinHashing(SellerPins.ALGORITHM, SellerPins.ITERATIONS,
+                SellerPins.SALT_BYTES, SellerPins.HASH_BYTES, "base64");
+    }
+
+    /** What the phone itself reads: its setting, the hashing parameters and, when shared, its sellers. */
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    public record PhoneSellers(String deviceId, String shopId, boolean shared, PinHashing pinHashing,
+            List<PhoneSeller> sellers) {
+        @Override
+        public String toString() {
+            return "PhoneSellers[deviceId=" + deviceId + ", shopId=" + shopId + ", shared=" + shared + "]";
+        }
+    }
+
+    /** One seller as the phone gets it; {@code salt} and {@code hash} are null while no PIN is set. */
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    public record PhoneSeller(String userId, String name, boolean pinSet, String salt, String hash, int pinVersion,
+            int iterations, long updatedAt) {
+        @Override
+        public String toString() {
+            return "PhoneSeller[userId=" + userId + "]";
+        }
+    }
+
+    /** From the phone: a seller chose a new PIN; the new salt and hash it computed, and when (epoch ms). */
+    public record ChangedSellerPin(String shopId, String salt, String hash, Long updatedAt) {
+        @Override
+        public String toString() {
+            return "ChangedSellerPin" + HIDDEN;
+        }
+    }
+
+    /** After a change from the phone: whether it was kept (last write wins), and what is stored now. */
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    public record SellerPinState(String userId, boolean applied, int pinVersion, long updatedAt) {
+    }
+
     /**
      * Result of a device revoke: the caller's users whose sessions on it ended, and whether the
      * device itself is now blocked (only when no user of another shop is linked to it).
