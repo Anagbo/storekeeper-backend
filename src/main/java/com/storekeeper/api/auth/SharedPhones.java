@@ -51,7 +51,7 @@ public class SharedPhones {
     static final String FLAG_REMOVED = """
             UPDATE device_sellers SET removed_at = ?, updated_at = ?, salt = NULL, hash = NULL,
                    pin_version = pin_version + 1
-            WHERE removed_at IS NULL AND """;
+            WHERE removed_at IS NULL AND\s""";
 
     record Seller(UUID userId, String name, String salt, String hash, int pinVersion) {
         boolean pinSet() {
