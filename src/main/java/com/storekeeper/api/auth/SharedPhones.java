@@ -17,8 +17,9 @@ import org.jboss.logging.Logger;
 
 /**
  * Shared phone (owner decision, 5 Dec 2026): the owner switches a phone to "several people sell on
- * this phone", per phone and per shop, and keeps its seller list. Every owner action needs
- * {@code manage_staff} in the owner's plan ({@code not_in_plan} otherwise).
+ * this phone", per phone and per shop, and keeps its seller list. The owner's actions need
+ * {@code manage_staff} in the owner's plan ({@code not_in_plan} otherwise), except taking access
+ * away: switching shared off and removing a seller work on any plan.
  *
  * <p>A phone belongs to a shop here when a salesperson of that shop signed in on it. A seller is
  * a salesperson of the same shop; a removed or moved one drops off the list. Taking a seller off
@@ -85,7 +86,10 @@ public class SharedPhones {
         }
     }
 
-    /** Switching off keeps the sellers: the phone stops asking who is selling. */
+    /**
+     * Switching off keeps the sellers: the phone stops asking who is selling. Switching on needs
+     * {@code manage_staff}; switching off works on any plan.
+     */
     @Transactional
     public void setShared(UUID ownerId, UUID shopId, UUID deviceId, AuthApi.SharedSetting r) {
         if (r.shared() == null) {
@@ -93,7 +97,7 @@ public class SharedPhones {
         }
         Instant now = clock.now();
         try (Connection c = dataSource.getConnection()) {
-            requireOwnerAndPhone(c, ownerId, shopId, deviceId);
+            requireOwnerAndPhone(c, ownerId, shopId, deviceId, r.shared());
             Sql.update(c, """
                     INSERT INTO device_shop (device_id, shop_id, shared, updated_at) VALUES (?, ?, ?, ?)
                     ON CONFLICT (device_id, shop_id) DO UPDATE SET shared = EXCLUDED.shared, updated_at = EXCLUDED.updated_at""",
@@ -133,13 +137,13 @@ public class SharedPhones {
 
     /**
      * Takes a seller off the list: flagged, not deleted. The phone stops offering them; a sale they
-     * made earlier and the phone sends later is still accepted.
+     * made earlier and the phone sends later is still accepted. Works on any plan.
      */
     @Transactional
     public void removeSeller(UUID ownerId, UUID shopId, UUID deviceId, UUID userId) {
         Instant now = clock.now();
         try (Connection c = dataSource.getConnection()) {
-            requireOwnerAndPhone(c, ownerId, shopId, deviceId);
+            requireOwnerAndPhone(c, ownerId, shopId, deviceId, false);
             if (Sql.update(c, FLAG_REMOVED + "device_id = ? AND shop_id = ? AND seller_user_id = ?",
                     now, now, deviceId, shopId, userId) == 0) {
                 throw new AuthFailure(404, "not_found");
@@ -272,8 +276,19 @@ public class SharedPhones {
      */
     private static void requireOwnerAndPhone(Connection c, UUID ownerId, UUID shopId, UUID deviceId)
             throws SQLException {
+        requireOwnerAndPhone(c, ownerId, shopId, deviceId, true);
+    }
+
+    /**
+     * As above; {@code planChecked} false skips the plan: taking access away (shared off, removing a
+     * seller) is never refused for plan reasons (owner decision, 5 Dec 2026).
+     */
+    private static void requireOwnerAndPhone(Connection c, UUID ownerId, UUID shopId, UUID deviceId,
+            boolean planChecked) throws SQLException {
         AuthService.requireOwnerOf(c, ownerId, shopId);
-        AuthService.lockOwnerPlan(c, ownerId, Capability.MANAGE_STAFF);
+        if (planChecked) {
+            AuthService.lockOwnerPlan(c, ownerId, Capability.MANAGE_STAFF);
+        }
         if (Sql.one(c, """
                 SELECT 1 FROM device_user du
                 JOIN membership m ON m.user_id = du.user_id AND m.shop_id = ? AND m.role = 'salesperson'
