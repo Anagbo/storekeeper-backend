@@ -1,0 +1,10 @@
+{
+  "method": "POST",
+  "path": "/v1/shops/{shopId}/devices/{deviceId}/sellers/{userId}/pin",
+  "bearer": "owner",
+  "request": {
+    "pin": "4821"
+  },
+  "status": 204,
+  "response": null
+}

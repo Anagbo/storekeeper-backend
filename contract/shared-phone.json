@@ -1,0 +1,21 @@
+{
+  "pinHashing": {
+    "algorithm": "PBKDF2-HMAC-SHA256",
+    "iterations": 20000,
+    "saltBytes": 16,
+    "hashBytes": 32,
+    "encoding": "base64",
+    "input": "the 4 PIN digits as UTF-8 (ASCII) bytes",
+    "note": "Standard base64 with padding (btoa), not base64url. The phone checks a PIN by computing the hash with the seller's salt and comparing it with the seller's hash."
+  },
+  "vectors": [
+    { "pin": "4821", "salt": "AQIDBAUGBwgJCgsMDQ4PEA==", "hash": "Lxzb3W3RugthZCLfRdjrGHqveXcdTKUHQLmbZARY/+A=" },
+    { "pin": "7305", "salt": "AQIDBAUGBwgJCgsMDQ4PEA==", "hash": "P7ghPphJqpucO7bDzQ3J6CI0M7795h3o3f5kk7HVjmo=" }
+  ],
+  "soldBy": {
+    "allowedOn": ["event/transaction/sale", "event/transaction/installment_sale", "event/transaction/installment_addon",
+      "event/transaction/income", "event/payment"],
+    "reason": "invalid_soldBy",
+    "message": "This person is not on this phone's seller list."
+  }
+}

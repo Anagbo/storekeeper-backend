@@ -43,6 +43,11 @@
     "thing/supplier": "record_expenses",
     "thing/shop": "change_shop_settings",
     "POST /v1/shops/{shopId}/staff": "manage_staff, limit max_salespersons",
-    "POST /v1/shops": "manage_shops, limit max_shops"
+    "POST /v1/shops": "manage_shops, limit max_shops",
+    "GET /v1/shops/{shopId}/devices/{deviceId}/sellers": "manage_staff",
+    "POST /v1/shops/{shopId}/devices/{deviceId}/shared": "manage_staff",
+    "POST /v1/shops/{shopId}/devices/{deviceId}/sellers": "manage_staff",
+    "POST /v1/shops/{shopId}/devices/{deviceId}/sellers/{userId}/remove": "manage_staff",
+    "POST /v1/shops/{shopId}/devices/{deviceId}/sellers/{userId}/pin": "manage_staff"
   }
 }

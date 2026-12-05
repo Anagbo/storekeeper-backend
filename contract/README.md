@@ -9,7 +9,8 @@ wire format and the merge rules.
 - `things/` – one file per thing kind (`product`, `customer`, `supplier`, `debt`, `shop`).
 - `batches/` – scenarios: a merge of two devices, a tombstone against an older update, cache fields that get stripped, a debt collection (payment and income pair).
 - `capabilities.json` – capability names, the role table, limit names, plan reasons and which capability each record kind needs.
-- `auth/` – one file per sign-in endpoint (`method`, `path`, `bearer` (`null`, `owner` or `salesperson`), `request`, `status`, `response`; `null` means no body), and `auth/errors/` one per error the client must handle (wrong PIN, locked, rate limited, revoked device, reused refresh token, unregistered shop, a user id that is taken, a staff phone that is in use, a new PIN that is the same as the current or temp one, `not_in_plan` and `limit_reached` (see "Capabilities and plans"), `unauthorized` for a missing or invalid token, `forbidden` for a salesperson on an owner endpoint or a shop not in the token). Every error body is `{"error": "<code>"}`. `AuthContractTest` calls each endpoint with the request (ids, phones, PINs and tokens swapped for live ones) and checks the answer has exactly the fixture's status, field names and JSON types; values may differ, except an error's code, which must match. The tables are in `docs/auth.md`.
+- `shared-phone.json` – the seller PIN hashing parameters with test vectors (PIN, salt, hash) for the phone's own hashing, and where `soldBy` is allowed. `batches/shared-phone-sale.json` – a sale with `soldBy` accepted and one rejected with `invalid_soldBy`. See "Shared phone".
+- `auth/` – one file per sign-in endpoint (`method`, `path`, `bearer` (`null`, `owner` or `salesperson`), `request`, `status`, `response`; `null` means no body), and `auth/errors/` one per error the client must handle (wrong PIN, locked, rate limited, revoked device, reused refresh token, unregistered shop, a user id that is taken, a staff phone that is in use, a new PIN that is the same as the current or temp one, `not_in_plan` and `limit_reached` (see "Capabilities and plans"), `not_shared` for a seller PIN change from a phone that is not shared (see "Shared phone"), `unauthorized` for a missing or invalid token, `forbidden` for a salesperson on an owner endpoint or a shop not in the token). Every error body is `{"error": "<code>"}`. `AuthContractTest` calls each endpoint with the request (ids, phones, PINs and tokens swapped for live ones) and checks the answer has exactly the fixture's status, field names and JSON types; values may differ, except an error's code, which must match. The tables are in `docs/auth.md`.
 
 Payload fields follow what the app stores. The server stores payloads as JSON and only checks
 times, money and `items_json`. Ids are fixed, so tests replace them (and `shopId`) with fresh
@@ -35,6 +36,7 @@ ones before pushing.
 
 ## Decisions (owner, 5 Dec 2026)
 12. **Capabilities and plans.** What a person may do is a list of capabilities (role AND the plan of the shop's owner), sent in every session reply. The server decides and enforces; the app only asks `can(name)` and `limit(name)`. See "Capabilities and plans" below and `capabilities.json`.
+13. **Shared phone.** One phone per person stays the default. The owner may switch a phone to "several people sell on this phone", per phone and per shop; sale-type records made on it carry `soldBy`. See "Shared phone" below and `shared-phone.json`.
 
 ## Capabilities and plans
 `capabilities.json` is the machine-readable copy of this section: the list, the role table, the limit names, the reasons and the record kind mapping. The PWA copies it.
@@ -54,7 +56,32 @@ ones before pushing.
 - Push: a record whose capability the plan lacks is rejected with reason `not_in_plan`, in the normal 200 push reply like `owner_only` and `invalid_actor`. A record no capability covers (an unknown transaction type) is owner only and never refused by a plan.
 - Add a salesperson and add one again (`POST /v1/shops/{shopId}/staff`): `403 {"error": "not_in_plan"}` without `manage_staff`; `403 {"error": "limit_reached"}` when the owner already has `max_salespersons` salespersons across all their shops (`auth/errors/not_in_plan.json`).
 - Add a shop (`POST /v1/shops`): `403 {"error": "not_in_plan"}` without `manage_shops`; `403 {"error": "limit_reached"}` when the owner already owns `max_shops` shops (`auth/errors/limit_reached.json`).
+- The shared-phone owner endpoints (see "Shared phone") need `manage_staff`: `403 {"error": "not_in_plan"}` without it, switching off and removing a seller included.
 - Same status and body as `owner_only` on those endpoints. The other staff and device endpoints (list, remove, move, reset PIN, devices, revoke) are never refused by a plan, so an owner can always take access away. Pull is not gated by capability. With `pilot` nothing is ever refused.
+
+## Shared phone
+The phone stays signed in as ONE salesperson account of the shop. The people who sell on it are salespersons of the same shop (the signed-in one included, if the owner lists them) chosen from the phone's seller list. Everything here is per phone (the `deviceId` in the access token) and per shop.
+
+**Owner** (owner of the shop, capability `manage_staff`; `403 not_in_plan` without it, like staff add). The phone must have a salesperson of the shop signed in on it, else `404 not_found`. Endpoints and fixtures:
+- `GET /v1/shops/{shopId}/devices/{deviceId}/sellers` (`auth/shared-phone.json`): `{deviceId, shopId, shared, sellers: [{userId, name, pinSet}]}`. Never a hash.
+- `POST .../shared` `{shared}` (`auth/shared-phone-set.json`). Switching it off keeps the sellers and their PINs; the phone stops asking. Sales already tagged keep `soldBy`.
+- `POST .../sellers` `{userId}` (`auth/seller-add.json`): a salesperson of the same shop, else `404 not_found`. No PIN yet: they cannot be chosen until the owner sets one.
+- `POST .../sellers/{userId}/remove` (`auth/seller-remove.json`).
+- `POST .../sellers/{userId}/pin` `{pin}` (`auth/seller-pin-set.json`): 4 digits (`400 invalid_pin`), set or reset. The server hashes it, never stores or logs the plain PIN, and raises `pinVersion`.
+- A salesperson removed from the shop or moved to another shop leaves every seller list of the old shop (added again, they start with no seller PIN).
+
+**The phone itself** (any signed-in user of the shop on that phone; the device is the one in the token):
+- `GET /v1/device/sellers?shopId=` (`auth/device-sellers.json`): `shared`, `pinHashing` and, only while shared, the sellers with `userId`, `name`, `pinSet`, `salt`, `hash` (null while no PIN), `pinVersion`, `iterations`, `updatedAt`. Read it at every sync: a change by the owner needs a connection and reaches the phone at its next read.
+- `POST /v1/device/sellers/{userId}/pin` `{shopId, salt, hash, updatedAt}` (`auth/device-seller-pin.json`): a PIN the seller changed on the phone, as a NEW salt and hash the phone computed (the plain PIN never leaves the phone). Only on a shared phone (`403 not_shared`, `auth/errors/not_shared.json`), for one of its sellers (`404 not_found`) whose first PIN the owner set (`409 seller_pin_not_set`). Last write wins by `updatedAt`: an older or equal one gets `applied: false` with the stored `pinVersion` and `updatedAt`. Rate limited like sign-in (`429 too_many_attempts`). POST, not PUT: CORS allows GET and POST only.
+
+**Seller PIN hashing** (`shared-phone.json`): PBKDF2-HMAC-SHA256 over the 4 digits as UTF-8, 20 000 iterations, 16-byte random salt, 32-byte hash, salt and hash in standard base64 with padding (`btoa`). The phone checks the PIN itself, so it works offline; use WebCrypto (`deriveBits` with `PBKDF2`, `SHA-256`, 256 bits) or a plain JavaScript PBKDF2 where WebCrypto is missing (http during local testing). Check the code against the vectors in `shared-phone.json`. It is a convenience lock so nobody sells under another name, never an account PIN and not account security: with 10 000 PINs anyone holding the hash can find the PIN. 5 wrong tries = 1 minute wait, and the 5-minute idle lock, are on the phone.
+
+**`soldBy` on records.** An event envelope field next to `actorId`: `{ id, shopId, deviceId, actorId, soldBy, type, ... }`, the seller's user id. `actorId` stays the signed-in account and the `invalid_actor` rule is unchanged. Allowed on transaction `sale`, `installment_sale`, `installment_addon`, `income` and on `payment`; on any other record a non-null `soldBy` is `invalid`. Rules, checked against the pushing phone (the device in the token):
+- Absent or null is always fine: the signed-in account sold. Old phones keep working.
+- On a phone that is not shared in this shop it must be absent or equal to `actorId`.
+- On a shared phone it must be a seller on that phone's list now (a removed seller, or one who left the shop, no longer passes). Otherwise the record is rejected with `invalid_soldBy` ("This person is not on this phone's seller list."), in the normal 200 push reply like `invalid_actor`. A repeat of a record already accepted with the same content is accepted again.
+- The role and plan checks are unchanged: a salesperson still cannot push owner-only kinds (`owner_only` comes first).
+Pull returns `soldBy` on every event (`null` when absent). See `batches/shared-phone-sale.json`.
 
 ## Rules
 - Money is integer minor units (pesewas). Every field whose name ends in `Pesewas` or `_pesewas`, plus `total_amount` and `installmentAmount`, must be an integer or null, at any depth, including in every line inside `items_json`. Otherwise the record is rejected (`non_integer_money`). An `items_json` that is not a string holding a JSON array of objects is `invalid`.
@@ -70,7 +97,7 @@ ones before pushing.
 ```
 At most 200 records and 256 KB (after gzip) per batch, otherwise 413. A missing or invalid token is 401 `{"error": "unauthorized"}`; a `shopId` not in the token is 403 `{"error": "forbidden"}`. Push and pull also check the database: a removed or moved salesperson (for the old shop) and a blocked device get 403 `forbidden` at once, even with a token that has not expired. On a 403 the client refreshes its token and reads `shopIds` again. A shop that was never registered (`POST /v1/auth/register-shop` or `POST /v1/shops`) is 404 `{"error": "shop_not_registered"}` for the whole batch: a push never creates a shop.
 
-Event: `{ id, shopId, deviceId, actorId, type, v, createdAt, reversalOf, payload: {...} }`. `actorId` must be the signed-in user's id, else the record is rejected (`invalid_actor`); a thing change need not carry one, but if it does the same rule applies. Records made before sign-up pass because the phone's id becomes the user id (decision 6). Immutable. A repeat with identical content is accepted. Different content under an existing id is rejected (`conflict`).
+Event: `{ id, shopId, deviceId, actorId, soldBy, type, v, createdAt, reversalOf, payload: {...} }`. `soldBy` is optional (see "Shared phone"). `actorId` must be the signed-in user's id, else the record is rejected (`invalid_actor`); a thing change need not carry one, but if it does the same rule applies. Records made before sign-up pass because the phone's id becomes the user id (decision 6). Immutable. A repeat with identical content is accepted. Different content under an existing id is rejected (`conflict`).
 
 A `signature` payload is `{ targetType, targetId, method, source }`: `targetType` is `transaction` or `debt` and `targetId` is that record's id. It never holds the drawn strokes or any image; a payload with a field named like them (`strokes`, `image…`, `…png`, `…svg`, `dataUrl`, at any depth) or a `data:` URL value is `invalid`. See `events/signature.json`.
 
@@ -80,7 +107,7 @@ Response:
 ```json
 { "acceptedIds": ["uuid"], "rejected": [{ "id": "uuid", "reason": "conflict" }], "cursor": 123 }
 ```
-Reasons: `invalid`, `shop_not_allowed`, `shop_mismatch` (record shop is not the batch shop), `unknown_type`, `unknown_kind`, `future_time`, `non_integer_money`, `invalid_quantity`, `invalid_actor`, `owner_only` (see "What a salesperson may push"), `not_in_plan` (see "Capabilities and plans"), `conflict`.
+Reasons: `invalid`, `shop_not_allowed`, `shop_mismatch` (record shop is not the batch shop), `unknown_type`, `unknown_kind`, `future_time`, `non_integer_money`, `invalid_quantity`, `invalid_actor`, `invalid_soldBy` (see "Shared phone"), `owner_only` (see "What a salesperson may push"), `not_in_plan` (see "Capabilities and plans"), `conflict`.
 `cursor` is the shop's latest seq after the batch. It is for information only: **the client never moves its pull cursor to the push cursor**, or records other devices pushed in between are skipped for good. Only a pull response moves the pull cursor.
 
 ### What a salesperson may push
@@ -104,7 +131,7 @@ An owner may push everything (within the plan). A salesperson may push only what
 ## Pull: `GET /v1/sync/pull?shopId=&since=0&limit=500`
 ```json
 {
-  "events": [{ "id": "", "shopId": "", "deviceId": "", "actorId": "", "type": "", "v": 1, "createdAt": 1796025600000, "receivedAt": 1796025601234, "reversalOf": null, "payload": {}, "seq": 1 }],
+  "events": [{ "id": "", "shopId": "", "deviceId": "", "actorId": "", "soldBy": null, "type": "", "v": 1, "createdAt": 1796025600000, "receivedAt": 1796025601234, "reversalOf": null, "payload": {}, "seq": 1 }],
   "things": [{ "id": "", "shopId": "", "kind": "", "data": {}, "fieldClock": { "name": { "t": 1796025600000, "d": "" } }, "updatedAt": 1796025600000, "deletedAt": null, "seq": 2 }],
   "cursor": 2,
   "hasMore": false

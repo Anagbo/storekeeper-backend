@@ -1,0 +1,62 @@
+{
+  "description": "A shared phone, signed in as the salesperson c2, with Kofi (c3) on its seller list. A sale stamped soldBy c3 is accepted and comes back on pull with soldBy; the same sale stamped soldBy c4, who is not on the list, is rejected with invalid_soldBy. actorId stays the signed-in account in both.",
+  "phone": {
+    "deviceId": "0193a8c0-0000-7000-8000-0000000000d2",
+    "signedIn": "0193a8c0-0000-7000-8000-0000000000c2",
+    "shared": true,
+    "sellers": ["0193a8c0-0000-7000-8000-0000000000c3"]
+  },
+  "events": [
+    {
+      "id": "0193a8c0-0000-7000-8000-000000000501",
+      "shopId": "0193a8c0-0000-7000-8000-0000000000a1",
+      "deviceId": "0193a8c0-0000-7000-8000-0000000000d2",
+      "actorId": "0193a8c0-0000-7000-8000-0000000000c2",
+      "soldBy": "0193a8c0-0000-7000-8000-0000000000c3",
+      "type": "transaction",
+      "v": 1,
+      "createdAt": 1796025600120,
+      "reversalOf": null,
+      "payload": {
+        "type": "sale",
+        "amountPesewas": 1200,
+        "total_amount": 1200,
+        "payment_method": "cash",
+        "cashReceivedPesewas": 1200,
+        "momoReceivedPesewas": 0,
+        "customer_name": "",
+        "customer_phone": "",
+        "items_json": "[{\"productId\":\"0193a8c0-0000-7000-8000-000000000201\",\"name\":\"Milo 400g\",\"quantityMilli\":1000,\"unit\":\"piece\",\"unitPricePesewas\":1200,\"total_amount\":1200,\"cost_at_sale_pesewas\":null}]",
+        "note": ""
+      }
+    },
+    {
+      "id": "0193a8c0-0000-7000-8000-000000000502",
+      "shopId": "0193a8c0-0000-7000-8000-0000000000a1",
+      "deviceId": "0193a8c0-0000-7000-8000-0000000000d2",
+      "actorId": "0193a8c0-0000-7000-8000-0000000000c2",
+      "soldBy": "0193a8c0-0000-7000-8000-0000000000c4",
+      "type": "transaction",
+      "v": 1,
+      "createdAt": 1796025600240,
+      "reversalOf": null,
+      "payload": {
+        "type": "sale",
+        "amountPesewas": 1200,
+        "total_amount": 1200,
+        "payment_method": "cash",
+        "cashReceivedPesewas": 1200,
+        "momoReceivedPesewas": 0,
+        "customer_name": "",
+        "customer_phone": "",
+        "items_json": "[{\"productId\":\"0193a8c0-0000-7000-8000-000000000201\",\"name\":\"Milo 400g\",\"quantityMilli\":1000,\"unit\":\"piece\",\"unitPricePesewas\":1200,\"total_amount\":1200,\"cost_at_sale_pesewas\":null}]",
+        "note": ""
+      }
+    }
+  ],
+  "expected": {
+    "acceptedIds": ["0193a8c0-0000-7000-8000-000000000501"],
+    "rejected": [{ "id": "0193a8c0-0000-7000-8000-000000000502", "reason": "invalid_soldBy" }],
+    "pulledSoldBy": { "0193a8c0-0000-7000-8000-000000000501": "0193a8c0-0000-7000-8000-0000000000c3" }
+  }
+}

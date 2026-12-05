@@ -1,0 +1,10 @@
+{
+  "method": "POST",
+  "path": "/v1/shops/{shopId}/devices/{deviceId}/shared",
+  "bearer": "owner",
+  "request": {
+    "shared": true
+  },
+  "status": 204,
+  "response": null
+}
