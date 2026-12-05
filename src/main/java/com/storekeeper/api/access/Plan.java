@@ -1,5 +1,8 @@
 package com.storekeeper.api.access;
 
+import java.util.Arrays;
+import java.util.EnumSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -20,9 +23,34 @@ public record Plan(String planId, Set<Capability> allowed, Map<String, Long> lim
     public static final Set<String> LIMIT_NAMES =
             Set.of(MAX_SALESPERSONS, MAX_SHOPS, "history_days", "max_items", "max_customers");
 
+    /**
+     * {@code allowed} always includes {@link Capability#NEVER_REMOVED}: a plan can limit many
+     * things, never selling or taking a debt payment, whatever its data says.
+     */
     public Plan {
-        allowed = Set.copyOf(allowed);
+        EnumSet<Capability> all = EnumSet.copyOf(Capability.NEVER_REMOVED);
+        all.addAll(allowed);
+        allowed = Set.copyOf(all);
         limits = Map.copyOf(limits);
+    }
+
+    /** Effective capabilities: the role's AND the plan's. */
+    public Set<Capability> effective(Role role) {
+        EnumSet<Capability> out = EnumSet.noneOf(Capability.class);
+        out.addAll(Capability.forRole(role));
+        out.retainAll(allowed);
+        return Set.copyOf(out);
+    }
+
+    /** True when the plan allows every one of {@code needed}. */
+    public boolean allows(Set<Capability> needed) {
+        return allowed.containsAll(needed);
+    }
+
+    /** Effective capabilities as wire names, in the order of {@link Capability}. */
+    public List<String> effectiveNames(Role role) {
+        Set<Capability> e = effective(role);
+        return Arrays.stream(Capability.values()).filter(e::contains).map(Capability::wireName).toList();
     }
 
     /** The limits sorted by name, for the session reply. */
