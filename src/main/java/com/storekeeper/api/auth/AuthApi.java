@@ -197,24 +197,27 @@ public final class AuthApi {
     /** One seller as the phone gets it; {@code salt} and {@code hash} are null while no PIN is set. */
     @JsonInclude(JsonInclude.Include.ALWAYS)
     public record PhoneSeller(String userId, String name, boolean pinSet, String salt, String hash, int pinVersion,
-            int iterations, long updatedAt) {
+            int iterations) {
         @Override
         public String toString() {
             return "PhoneSeller[userId=" + userId + "]";
         }
     }
 
-    /** From the phone: a seller chose a new PIN; the new salt and hash it computed, and when (epoch ms). */
-    public record ChangedSellerPin(String shopId, String salt, String hash, Long updatedAt) {
+    /**
+     * From the phone: a seller chose a new PIN; the new salt and hash it computed, and the
+     * {@code pinVersion} it started from. No time: the server never trusts a phone clock.
+     */
+    public record ChangedSellerPin(String shopId, Integer baseVersion, String salt, String hash) {
         @Override
         public String toString() {
             return "ChangedSellerPin" + HIDDEN;
         }
     }
 
-    /** After a change from the phone: whether it was kept (last write wins), and what is stored now. */
+    /** After an accepted change from the phone: the seller's new PIN version. */
     @JsonInclude(JsonInclude.Include.ALWAYS)
-    public record SellerPinState(String userId, boolean applied, int pinVersion, long updatedAt) {
+    public record SellerPinState(String userId, int pinVersion) {
     }
 
     /**

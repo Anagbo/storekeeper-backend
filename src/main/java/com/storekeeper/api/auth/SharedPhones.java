@@ -2,7 +2,6 @@ package com.storekeeper.api.auth;
 
 import com.storekeeper.api.access.Caller;
 import com.storekeeper.api.access.Capability;
-import com.storekeeper.api.sync.PushRecords;
 import io.agroal.api.AgroalDataSource;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
@@ -38,7 +37,7 @@ public class SharedPhones {
      * of that shop. Two parameters: device, shop.
      */
     static final String ACTIVE_SELLERS = """
-            SELECT s.seller_user_id, u.name, s.salt, s.hash, s.pin_version, s.updated_at
+            SELECT s.seller_user_id, u.name, s.salt, s.hash, s.pin_version
             FROM device_sellers s
             JOIN membership m ON m.user_id = s.seller_user_id AND m.shop_id = s.shop_id AND m.role = 'salesperson'
             JOIN app_user u ON u.id = s.seller_user_id
@@ -54,7 +53,7 @@ public class SharedPhones {
                    pin_version = pin_version + 1
             WHERE removed_at IS NULL AND """;
 
-    record Seller(UUID userId, String name, String salt, String hash, int pinVersion, Instant updatedAt) {
+    record Seller(UUID userId, String name, String salt, String hash, int pinVersion) {
         boolean pinSet() {
             return hash != null;
         }
@@ -154,15 +153,17 @@ public class SharedPhones {
         }
     }
 
-    /** Sets or resets a seller's PIN: hashed here, the plain PIN is not kept. A new version, now. */
+    /**
+     * Sets or resets a seller's PIN: hashed here, the plain PIN is not kept. The PIN version goes
+     * up, so a change the phone started from an older version is refused.
+     */
     @Transactional
     public void setSellerPin(UUID ownerId, UUID shopId, UUID deviceId, UUID userId, AuthApi.SellerPin r) {
         if (!SellerPins.valid(r.pin())) {
             throw AuthFailure.invalid("pin");
         }
         SellerPins.Hashed h = SellerPins.hash(r.pin());
-        // Whole ms, the wire format, so the phone's updatedAt compares exactly.
-        Instant now = clock.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+        Instant now = clock.now();
         try (Connection c = dataSource.getConnection()) {
             requireOwnerAndPhone(c, ownerId, shopId, deviceId);
             requireSeller(c, deviceId, shopId, userId);
@@ -198,18 +199,24 @@ public class SharedPhones {
 
     private static AuthApi.PhoneSeller forPhone(Seller s) {
         return new AuthApi.PhoneSeller(s.userId().toString(), s.name(), s.pinSet(), s.salt(), s.hash(),
-                s.pinVersion(), SellerPins.ITERATIONS, s.updatedAt().toEpochMilli());
+                s.pinVersion(), SellerPins.ITERATIONS);
     }
 
     /**
-     * A seller changed their PIN on the phone: the new salt and hash it computed. Only on a shared
-     * phone (403 {@code not_shared}), for one of its sellers (404 {@code not_found}) whose first PIN
-     * the owner set (409 {@code seller_pin_not_set}). Last write wins by {@code updatedAt}: an
-     * older or equal one is not kept ({@code applied: false}) and the stored state comes back.
+     * A seller changed their PIN on the phone: the new salt and hash it computed, and the
+     * {@code baseVersion} it started from. Only on a shared phone (403 {@code not_shared}), for one
+     * of its sellers (404 {@code not_found}) whose first PIN the owner set (409
+     * {@code seller_pin_not_set}). The PIN version decides, never a phone clock: when the stored
+     * version is not {@code baseVersion} (the owner set or reset the PIN, or another change came
+     * first) it is 409 {@code pin_version_conflict} and nothing changes; the phone downloads the
+     * list again. Otherwise the new salt and hash are kept and the version goes up by one.
      */
     @Transactional
     public AuthApi.SellerPinState changeFromPhone(Caller caller, UUID userId, AuthApi.ChangedSellerPin r) {
         UUID shopId = AuthService.uuid(r.shopId(), "shopId");
+        if (r.baseVersion() == null || r.baseVersion() < 0) {
+            throw AuthFailure.invalid("baseVersion");
+        }
         if (!SellerPins.isBase64(r.salt(), SellerPins.SALT_BYTES)) {
             throw AuthFailure.invalid("salt");
         }
@@ -217,11 +224,6 @@ public class SharedPhones {
             throw AuthFailure.invalid("hash");
         }
         Instant now = clock.now();
-        Long at = r.updatedAt();
-        if (at == null || at < PushRecords.MIN_TIME_MS
-                || at > now.toEpochMilli() + PushRecords.MAX_CLOCK_AHEAD.toMillis()) {
-            throw AuthFailure.invalid("updatedAt");
-        }
         if (!caller.mayAccess(shopId)) {
             throw new ForbiddenException("shop not allowed");
         }
@@ -238,18 +240,22 @@ public class SharedPhones {
             if (!s.pinSet()) {
                 throw new AuthFailure(409, "seller_pin_not_set");
             }
-            Instant when = Instant.ofEpochMilli(at);
-            if (!when.isAfter(s.updatedAt())) {
-                LOG.infof("device %s sent an older seller PIN for %s in shop %s: not kept", deviceId, userId, shopId);
-                return new AuthApi.SellerPinState(userId.toString(), false, s.pinVersion(),
-                        s.updatedAt().toEpochMilli());
+            if (s.pinVersion() != r.baseVersion()) {
+                LOG.infof("device %s sent a seller PIN for %s in shop %s from version %d, stored %d: refused",
+                        deviceId, userId, shopId, r.baseVersion(), s.pinVersion());
+                throw new AuthFailure(409, "pin_version_conflict");
             }
+            // Only from the version read: an owner's set or reset in between makes this a conflict too.
             Integer version = Sql.one(c, """
                     UPDATE device_sellers SET salt = ?, hash = ?, pin_version = pin_version + 1, updated_at = ?
-                    WHERE device_id = ? AND shop_id = ? AND seller_user_id = ?
-                    RETURNING pin_version""", rs -> rs.getInt(1), r.salt(), r.hash(), when, deviceId, shopId, userId);
+                    WHERE device_id = ? AND shop_id = ? AND seller_user_id = ? AND pin_version = ?
+                    RETURNING pin_version""", rs -> rs.getInt(1), r.salt(), r.hash(), now, deviceId, shopId, userId,
+                    r.baseVersion());
+            if (version == null) {
+                throw new AuthFailure(409, "pin_version_conflict");
+            }
             LOG.infof("device %s changed the seller PIN of %s in shop %s", deviceId, userId, shopId);
-            return new AuthApi.SellerPinState(userId.toString(), true, version, at);
+            return new AuthApi.SellerPinState(userId.toString(), version);
         } catch (SQLException e) {
             throw new IllegalStateException("change seller pin failed", e);
         }
@@ -329,7 +335,7 @@ public class SharedPhones {
     static List<Seller> sellers(Connection c, UUID deviceId, UUID shopId) throws SQLException {
         return Sql.list(c, ACTIVE_SELLERS,
                 rs -> new Seller(Sql.uuid(rs, "seller_user_id"), rs.getString("name"), rs.getString("salt"),
-                        rs.getString("hash"), rs.getInt("pin_version"), Sql.instant(rs, "updated_at")),
+                        rs.getString("hash"), rs.getInt("pin_version")),
                 deviceId, shopId);
     }
 }
