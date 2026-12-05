@@ -11,6 +11,8 @@
       "registeredAt": 1796021700000,
       "lastSeenAt": 1796025600000,
       "revokedAt": null,
+      "shared": false,
+      "sellerCount": 0,
       "users": [
         {
           "userId": "5f0c2d7e-8a41-4b6e-9c3a-1e2f4d6b8a90",

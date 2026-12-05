@@ -679,6 +679,14 @@ public class AuthService {
             }
             List<Row> rows = Sql.list(c, """
                     SELECT d.id, d.name, d.registered_at, d.last_seen_at, d.revoked_at,
+                           EXISTS (SELECT 1 FROM device_shop ds WHERE ds.device_id = d.id AND ds.shared
+                                   AND ds.shop_id IN (""" + OWNERS_SHOPS + """
+                           )) AS shared,
+                           (SELECT count(*) FROM device_sellers s
+                            JOIN membership sm ON sm.user_id = s.seller_user_id AND sm.shop_id = s.shop_id
+                                              AND sm.role = 'salesperson'
+                            WHERE s.device_id = d.id AND s.shop_id IN (""" + OWNERS_SHOPS + """
+                           )) AS seller_count,
                            du.user_id, u.name AS user_name, du.last_login_at,
                            CASE WHEN EXISTS (SELECT 1 FROM membership m WHERE m.user_id = du.user_id AND m.role = 'owner')
                                 THEN 'owner' ELSE 'salesperson' END AS role
@@ -690,10 +698,11 @@ public class AuthService {
                     ORDER BY d.registered_at, d.id, du.last_login_at DESC""",
                     rs -> new Row(new AuthApi.Device(rs.getString("id"), rs.getString("name"),
                             Sql.instant(rs, "registered_at").toEpochMilli(), ms(Sql.instant(rs, "last_seen_at")),
-                            ms(Sql.instant(rs, "revoked_at")), new ArrayList<>()),
+                            ms(Sql.instant(rs, "revoked_at")), rs.getBoolean("shared"), rs.getInt("seller_count"),
+                            new ArrayList<>()),
                             new AuthApi.DeviceUser(rs.getString("user_id"), rs.getString("user_name"),
                                     rs.getString("role"), Sql.instant(rs, "last_login_at").toEpochMilli())),
-                    ownerId);
+                    ownerId, ownerId, ownerId);
             List<AuthApi.Device> out = new ArrayList<>();
             for (Row r : rows) {
                 if (out.isEmpty() || !out.get(out.size() - 1).id().equals(r.device().id())) {
@@ -749,6 +758,10 @@ public class AuthService {
             throw new IllegalStateException("revoke device failed", e);
         }
     }
+
+    /** The shops the given owner owns. One parameter. */
+    private static final String OWNERS_SHOPS = """
+            SELECT o.shop_id FROM membership o WHERE o.user_id = ? AND o.role = 'owner'""";
 
     /** Users with a membership in a shop the given owner owns (the owner included). One parameter. */
     private static final String OWNERS_SHOP_USERS = """
