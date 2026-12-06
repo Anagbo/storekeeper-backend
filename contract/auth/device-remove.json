@@ -1,0 +1,8 @@
+{
+  "method": "POST",
+  "path": "/v1/devices/{id}/remove",
+  "bearer": "owner",
+  "request": null,
+  "status": 204,
+  "response": null
+}

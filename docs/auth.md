@@ -47,6 +47,7 @@ errors are `{"error": "<code>"}`; times are epoch milliseconds.
 | `POST /shops/{shopId}/staff/{userId}/move` | owner | `{toShopId}`, another shop of the same owner |
 | `GET /devices` | owner | devices with a user of the owner's shops: `{id, name, registeredAt, lastSeenAt, revokedAt, signedInUserId, users: [{userId, userName, role, lastLoginAt}]}` |
 | `POST /devices/{id}/revoke` | owner | ends the sessions of the owner's shops' users on it; returns `{endedSessionsFor: [userIds], deviceBlocked}`; `deviceBlocked` is `false` while a user of another shop is linked; `404` if no user of the owner's shops is on it |
+| `POST /devices/{id}/remove` | owner, any plan | no body, `204`; revoke plus: blocked for good (`owner_removed`), off `GET /devices`, not shared, sellers flagged; idempotent; `409 device_in_other_shops` when someone outside the owner's shops is on it |
 | `GET /shops/{shopId}/devices/{deviceId}/sellers` | owner, `manage_staff` | shared phone: `{deviceId, shopId, shared, sellers: [{userId, name, pinSet}]}`, never a hash |
 | `POST /shops/{shopId}/devices/{deviceId}/shared` | owner; `manage_staff` to switch on, any plan to switch off | `{shared}`; off keeps the sellers |
 | `POST /shops/{shopId}/devices/{deviceId}/sellers` | owner, `manage_staff` | `{userId}`, a salesperson of the shop |
@@ -86,6 +87,7 @@ Codes the client must handle:
 | `not_found` | 404 | reset-pin, staff remove and move: the user is not a salesperson of that shop; revoke: no user of the owner's shops is on that device; shared phone: no salesperson of the shop on that phone, or the person is not on its seller list |
 | `not_in_plan` | 403 | shop add: the owner's plan lacks `manage_shops` (`manage_staff` is never removed by a plan, so staff add and the shared-phone owner endpoints never give it) |
 | `not_shared` | 403 | a seller PIN change from a phone that is not switched to shared |
+| `device_in_other_shops` | 409 | remove a phone: someone outside the owner's shops also signed in on it; nothing changed (revoke still works) |
 | `seller_pin_not_set` | 409 | a seller PIN change from the phone before the owner set a first PIN |
 | `pin_version_conflict` | 409 | a seller PIN change from the phone whose `baseVersion` is not the stored `pinVersion` (the owner set or reset the PIN since). Nothing changed: download `GET /v1/device/sellers` again |
 | `shop_not_registered` | 404 | `POST /v1/sync/push` for a shop that was never registered |
@@ -246,7 +248,7 @@ No request body. Each item (every field always present; `null` where shown):
 | `name` | string | the latest `deviceName` sent |
 | `registeredAt` | integer | |
 | `lastSeenAt` | integer or null | set at registration, so always an integer in practice. Moves at sign-in, at refresh, and on a successful push or pull (at most once every 5 minutes) |
-| `revokedAt` | integer or null | set only when the device is blocked |
+| `revokedAt` | integer or null | set only when the device is blocked. A phone the owner removed (`POST /v1/devices/{id}/remove`) is not listed at all |
 | `shared` | boolean | "several people sell on this phone" is on in one of the owner's shops |
 | `sellerCount` | integer | people on its seller lists in the owner's shops, removed sellers not counted (kept while `shared` is off) |
 | `signedInUserId` | string or null | the account signed in on the phone: of the `users` below, the one with the latest sign-in; `null` when none. Sign-out does not clear it, and a later sign-in by another owner's user does not show |
@@ -264,6 +266,11 @@ No request body (any or no `Content-Type`). Response:
 | `deviceBlocked` | boolean | `false` while a user of another shop is linked to the device |
 
 Errors: `401 unauthorized`, `400 invalid_deviceId` (path), `403 forbidden` (salesperson token), `403 owner_only`, `404 not_found`.
+
+### `POST /v1/devices/{id}/remove` (bearer, owner) → `204`
+
+No request body. Rules and an example in `contract/README.md` "Removing a phone". Errors: `401 unauthorized`,
+`400 invalid_deviceId` (path), `403 owner_only` (also a salesperson token), `404 not_found`, `409 device_in_other_shops`.
 
 ### Shared phone: owner endpoints (bearer, owner of that shop, `manage_staff` except to take access away)
 

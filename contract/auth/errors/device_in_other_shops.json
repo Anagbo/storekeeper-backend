@@ -1,0 +1,10 @@
+{
+  "method": "POST",
+  "path": "/v1/devices/{id}/remove",
+  "bearer": "owner",
+  "request": null,
+  "status": 409,
+  "response": {
+    "error": "device_in_other_shops"
+  }
+}

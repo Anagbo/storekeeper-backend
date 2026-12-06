@@ -222,6 +222,22 @@ class AuthContractTest {
         check(f, call(f, s.owner.access(), null, Map.of("id", s.deviceId.toString())));
     }
 
+    @Test
+    void removeDevice() {
+        StaffFixture s = StaffFixture.create(client);
+        ObjectNode f = load("device-remove.json");
+        check(f, call(f, s.owner.access(), null, Map.of("id", s.deviceId.toString())));
+    }
+
+    @Test
+    void removeDeviceAlsoUsedInAnotherOwnersShop() {
+        StaffFixture s = StaffFixture.create(client);
+        AuthClient.Owner other = client.newOwner();
+        client.login(other.phone, AuthClient.PIN, s.deviceId).statusCode(200);
+        ObjectNode f = load("errors/device_in_other_shops.json");
+        check(f, call(f, s.owner.access(), null, Map.of("id", s.deviceId.toString())));
+    }
+
     // ---------------------------------------------------------------- shared phone
 
     /** A salesperson signed in on a shared phone, on its seller list with a PIN set by the owner. */
