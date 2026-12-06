@@ -65,6 +65,25 @@ class FreePlanPushTest {
         assertEquals(List.of(), reasons(push(List.of(), List.of(product(UUID.randomUUID(), 1200, null)))));
     }
 
+    /** The contract spells the cost cost_price_pesewas; the other spelling must mean the same cost. */
+    @Test
+    void theCostSpellingDoesNotMatter() {
+        UUID id = UUID.randomUUID();
+        assertEquals(List.of(), reasons(push(List.of(), List.of(product(id, 1200, 900))))); // fixture spelling, pilot
+        free();
+        ObjectNode same = product(id, 1500, null);
+        ((ObjectNode) same.get("changes")).put("costPricePesewas", 900);
+        same.put("at", same.get("at").asLong() + 1000);
+        assertEquals(List.of(), reasons(push(List.of(), List.of(same))));
+        ObjectNode other = product(id, 1500, null);
+        ((ObjectNode) other.get("changes")).put("costPricePesewas", 950);
+        other.put("at", other.get("at").asLong() + 2000);
+        assertEquals(List.of("not_in_plan"), reasons(push(List.of(), List.of(other))));
+        assertEquals(900, storedCost(id));
+        // The fixture spelling with a changed cost is refused as before.
+        assertEquals(List.of("not_in_plan"), reasons(push(List.of(), List.of(product(id, 1500, 950)))));
+    }
+
     @Test
     void stockWithACostIsRefusedAndWithoutOneAccepted() {
         free();

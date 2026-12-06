@@ -251,11 +251,35 @@ public class SyncService {
             throw new IllegalStateException("thing is not readable", e);
         }
         for (String field : OwnerOnly.thingFields(t.kind())) {
-            if (t.changes().has(field) && !sameValue(t.changes().get(field), stored == null ? null : stored.get(field))) {
+            if (t.changes().has(field) && !sameValue(t.changes().get(field), storedUnderAnySpelling(stored, field))) {
                 return true;
             }
         }
         return false;
+    }
+
+    /** The stored value of a field, whatever its spelling there ({@code cost_price_pesewas} or {@code costPricePesewas}). */
+    private static JsonNode storedUnderAnySpelling(ObjectNode stored, String field) {
+        if (stored == null) {
+            return null;
+        }
+        String wanted = normalisedName(field);
+        JsonNode found = null;
+        for (var it = stored.fields(); it.hasNext();) {
+            var entry = it.next();
+            if (normalisedName(entry.getKey()).equals(wanted)) {
+                found = entry.getValue();
+                if (!found.isNull()) {
+                    break;
+                }
+            }
+        }
+        return found;
+    }
+
+    /** A field name without case or underscores, so snake_case and camelCase spellings are equal. */
+    private static String normalisedName(String name) {
+        return name.replace("_", "").toLowerCase(java.util.Locale.ROOT);
     }
 
     /** Equal values; null and missing are the same, and numbers compare by value (900 and 900.0 are equal). */
