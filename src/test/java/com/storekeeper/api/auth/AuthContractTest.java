@@ -362,11 +362,12 @@ class AuthContractTest {
     @Test
     void notInPlan() {
         AuthClient.Owner o = client.newOwner();
-        com.storekeeper.api.access.TestPlans.give(PlansAuthTest.owner(o), "[]", "{}");
+        com.storekeeper.api.access.TestPlans.give(PlansAuthTest.owner(o),
+                com.storekeeper.api.access.TestPlans.allBut(com.storekeeper.api.access.Capability.MANAGE_SHOPS), "{}");
         ObjectNode f = load("errors/not_in_plan.json");
-        ObjectNode req = request(f, AuthApi.NewStaff.class);
-        req.put("phone", AuthClient.newPhone());
-        check(f, call(f, o.access(), req, Map.of("shopId", o.shopId.toString())));
+        ObjectNode req = request(f, AuthApi.NewShop.class);
+        req.put("shopId", UUID.randomUUID().toString());
+        check(f, call(f, o.access(), req, Map.of()));
     }
 
     @Test

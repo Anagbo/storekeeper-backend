@@ -54,15 +54,15 @@ ones before pushing.
 
 **Refusals.** The role is checked first, so a salesperson still gets `owner_only` for an owner's record; the plan comes after.
 - Push: a record whose capability the plan lacks is rejected with reason `not_in_plan`, in the normal 200 push reply like `owner_only` and `invalid_actor`. A record no capability covers (an unknown transaction type) is owner only and never refused by a plan.
-- Add a salesperson and add one again (`POST /v1/shops/{shopId}/staff`): `403 {"error": "not_in_plan"}` without `manage_staff`; `403 {"error": "limit_reached"}` when the owner already has `max_salespersons` salespersons across all their shops (`auth/errors/not_in_plan.json`).
-- Add a shop (`POST /v1/shops`): `403 {"error": "not_in_plan"}` without `manage_shops`; `403 {"error": "limit_reached"}` when the owner already owns `max_shops` shops (`auth/errors/limit_reached.json`).
-- The shared-phone owner endpoints (see "Shared phone") need `manage_staff`: `403 {"error": "not_in_plan"}` without it, EXCEPT switching shared off and removing a seller, which take access away and work on any plan.
+- Add a salesperson and add one again (`POST /v1/shops/{shopId}/staff`): `403 {"error": "limit_reached"}` when the owner already has `max_salespersons` salespersons across all their shops (`auth/errors/limit_reached.json` shows the shape). `manage_staff` is never removed by a plan, so this is never `not_in_plan`.
+- Add a shop (`POST /v1/shops`): `403 {"error": "not_in_plan"}` without `manage_shops` (`auth/errors/not_in_plan.json`); `403 {"error": "limit_reached"}` when the owner already owns `max_shops` shops (`auth/errors/limit_reached.json`).
+- The shared-phone owner endpoints (see "Shared phone") need `manage_staff`, which a plan never removes, so they are never refused with `not_in_plan`.
 - Same status and body as `owner_only` on those endpoints. The other staff and device endpoints (list, remove, move, reset PIN, devices, revoke) are never refused by a plan, so an owner can always take access away. Pull is not gated by capability. With `pilot` nothing is ever refused.
 
 ## Shared phone
 The phone stays signed in as ONE salesperson account of the shop. The people who sell on it are salespersons of the same shop (the signed-in one included, if the owner lists them) chosen from the phone's seller list. Everything here is per phone (the `deviceId` in the access token) and per shop.
 
-**Owner** (owner of the shop, capability `manage_staff`; `403 not_in_plan` without it, like staff add, except switching off and removing a seller, which work on any plan). The phone must have a salesperson of the shop signed in on it, else `404 not_found`. Endpoints and fixtures:
+**Owner** (owner of the shop, capability `manage_staff`, which a plan never removes, so never `not_in_plan`). The phone must have a salesperson of the shop signed in on it, else `404 not_found`. Endpoints and fixtures:
 - `GET /v1/shops/{shopId}/devices/{deviceId}/sellers` (`auth/shared-phone.json`): `{deviceId, shopId, shared, sellers: [{userId, name, pinSet}]}`, the sellers on the list now. Never a hash.
 - `POST .../shared` `{shared}` (`auth/shared-phone-set.json`). Switching it off keeps the sellers and their PINs; the phone stops asking. Sales already tagged keep `soldBy`. Switching on needs `manage_staff`; switching off works on any plan.
 - `POST .../sellers` `{userId}` (`auth/seller-add.json`): a salesperson of the same shop, else `404 not_found`. No PIN yet: they cannot be chosen until the owner sets one. Adding a removed seller again puts them back with no PIN.

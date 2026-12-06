@@ -186,7 +186,7 @@ class SharedPhoneTest {
     }
 
     @Test
-    void aPlanWithoutManageStaffRefusesWithNotInPlan() {
+    void aPlanWithoutManageStaffStillAllowsTheSharedPhoneOwnerEndpoints() {
         Shop s = new Shop().ready();
         TestPlans.give(PlansAuthTest.owner(s.owner), TestPlans.allBut(Capability.MANAGE_STAFF), "{}");
         List<Function<String, ValidatableResponse>> granting = List.of(
@@ -195,10 +195,11 @@ class SharedPhoneTest {
                 a -> s.add(a, s.staff.userId),
                 a -> s.pin(a, s.kofi, RESET_PIN));
         for (Function<String, ValidatableResponse> call : granting) {
-            call.apply(s.owner.access()).statusCode(403).body("error", org.hamcrest.Matchers.equalTo("not_in_plan"));
+            call.apply(s.owner.access()).statusCode(org.hamcrest.Matchers.lessThan(300));
         }
-        // Nothing changed: Kofi still on the list with the first PIN.
-        assertTrue(SellerPins.matches(PIN, s.kofiOnPhone().get("salt").asText(), s.kofiOnPhone().get("hash").asText()));
+        // manage_staff is never removed by a plan: the PIN reset went through.
+        assertTrue(SellerPins.matches(RESET_PIN, s.kofiOnPhone().get("salt").asText(),
+                s.kofiOnPhone().get("hash").asText()));
     }
 
     /** Taking access away is never refused for plan reasons. */
@@ -209,9 +210,10 @@ class SharedPhoneTest {
         s.remove(s.owner.access(), s.kofi).statusCode(204);
         s.remove(s.owner.access(), s.kofi).statusCode(404); // still the other checks
         s.shared(s.owner.access(), false).statusCode(204);
-        s.shared(s.owner.access(), true).statusCode(403).body("error", org.hamcrest.Matchers.equalTo("not_in_plan"));
+        // Switching it on again works too: manage_staff is never removed by a plan.
+        s.shared(s.owner.access(), true).statusCode(204);
         JsonNode phone = s.phoneView();
-        assertFalse(phone.get("shared").asBoolean());
+        assertTrue(phone.get("shared").asBoolean());
         // Still owner only, plan or not.
         s.shared(s.staff.access, false).statusCode(403);
         s.remove(s.staff.access, s.kofi).statusCode(403);

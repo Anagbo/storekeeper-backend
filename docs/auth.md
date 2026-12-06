@@ -84,7 +84,7 @@ Codes the client must handle:
 | `forbidden` | 403 | the token is valid but its role or shops do not allow the call: a salesperson token on an owner endpoint, or a `shopId` (path, query or push body) not in the token. Sync also sends it when the salesperson was removed or moved, or the device is blocked |
 | `owner_only` | 403 | the token says owner but the database no longer does. Treat it like `forbidden` |
 | `not_found` | 404 | reset-pin, staff remove and move: the user is not a salesperson of that shop; revoke: no user of the owner's shops is on that device; shared phone: no salesperson of the shop on that phone, or the person is not on its seller list |
-| `not_in_plan` | 403 | staff add and the shared-phone owner endpoints (not switching shared off, not removing a seller): the owner's plan lacks `manage_staff` (shop add: `manage_shops`) |
+| `not_in_plan` | 403 | shop add: the owner's plan lacks `manage_shops` (`manage_staff` is never removed by a plan, so staff add and the shared-phone owner endpoints never give it) |
 | `not_shared` | 403 | a seller PIN change from a phone that is not switched to shared |
 | `seller_pin_not_set` | 409 | a seller PIN change from the phone before the owner set a first PIN |
 | `pin_version_conflict` | 409 | a seller PIN change from the phone whose `baseVersion` is not the stored `pinVersion` (the owner set or reset the PIN since). Nothing changed: download `GET /v1/device/sellers` again |
@@ -267,7 +267,7 @@ Errors: `401 unauthorized`, `400 invalid_deviceId` (path), `403 forbidden` (sale
 
 ### Shared phone: owner endpoints (bearer, owner of that shop, `manage_staff` except to take access away)
 
-Rules in `contract/README.md` "Shared phone". Every one: `401 unauthorized`, `400 invalid_shopId|invalid_deviceId|invalid_userId` (path), `403 forbidden` (salesperson token, or `shopId` not in the token), `403 owner_only`, `403 not_in_plan` (the owner's plan lacks `manage_staff`; never for switching shared off or removing a seller), `404 not_found` (no salesperson of the shop signed in on that phone).
+Rules in `contract/README.md` "Shared phone". Every one: `401 unauthorized`, `400 invalid_shopId|invalid_deviceId|invalid_userId` (path), `403 forbidden` (salesperson token, or `shopId` not in the token), `403 owner_only`, `404 not_found` (no salesperson of the shop signed in on that phone).
 
 - `GET /v1/shops/{shopId}/devices/{deviceId}/sellers` → `200` `{deviceId, shopId, shared, sellers: [{userId, name, pinSet}]}`; sellers on the list now, by name.
 - `POST /v1/shops/{shopId}/devices/{deviceId}/shared` `{"shared": boolean}` → `204`. `400 invalid_shared`. `true` needs `manage_staff`; `false` works on any plan.
