@@ -161,4 +161,13 @@ public class OwnerResource {
         Caller owner = callers.requireOwner();
         return auth.revokeDevice(owner.userId(), AuthService.uuid(id, "deviceId"));
     }
+
+    /** Removes a phone for good. A salesperson gets 403 {@code owner_only} from the membership check. */
+    @POST
+    @Path("/devices/{id}/remove")
+    @Consumes(MediaType.WILDCARD) // no body
+    public Response remove(@PathParam("id") String id) {
+        auth.removeDevice(callers.current().userId(), AuthService.uuid(id, "deviceId"));
+        return Response.noContent().build();
+    }
 }

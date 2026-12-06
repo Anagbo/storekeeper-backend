@@ -768,6 +768,64 @@ public class AuthService {
         }
     }
 
+    /**
+     * Removes a phone for good (owner decision, 6 Dec 2026, option C): the revoke above, plus the
+     * phone is blocked as {@code owner_removed} (adding a salesperson back never unblocks it, and it
+     * leaves {@link #devices}), its seller rows in the owner's shops are flagged (never deleted:
+     * {@code soldBy} history and the foreign keys need them) and it is no longer shared there.
+     *
+     * <p>The phone must be the owner's: someone of the owner's shops signed in on it (a salesperson
+     * the owner removed counts too). When anyone else is also linked to it, it is 409
+     * {@code device_in_other_shops} and nothing changes: tokens of other owners' users are never
+     * touched here (a plain revoke still ends this owner's users' sessions on it). Idempotent. No
+     * plan check: taking access away is never refused for plan reasons.
+     */
+    @Transactional
+    public void removeDevice(UUID ownerId, UUID deviceId) {
+        Instant now = clock.now();
+        try (Connection c = dataSource.getConnection()) {
+            if (!hasRole(c, ownerId, Role.OWNER)) {
+                throw new AuthFailure(403, "owner_only");
+            }
+            // Same lock as sign-in (attachDevice), so no user is linked while we decide.
+            Sql.one(c, "SELECT 1 FROM device WHERE id = ? FOR UPDATE", rs -> 1, deviceId);
+            record Linked(UUID userId, boolean ours) {
+            }
+            List<Linked> linked = Sql.list(c, "SELECT du.user_id, du.user_id IN (" + OWNERS_SHOP_USERS
+                    + ") OR du.user_id IN (SELECT r.user_id FROM staff_removal r WHERE r.shop_id IN ("
+                    + OWNERS_SHOPS + ")) AS ours FROM device_user du WHERE du.device_id = ? ORDER BY du.user_id",
+                    rs -> new Linked(rs.getObject("user_id", UUID.class), rs.getBoolean("ours")),
+                    ownerId, ownerId, deviceId);
+            List<UUID> ours = linked.stream().filter(Linked::ours).map(Linked::userId).toList();
+            if (ours.isEmpty()) {
+                throw new AuthFailure(404, "not_found");
+            }
+            if (ours.size() != linked.size()) {
+                LOG.infof("owner %s may not remove device %s: %d users of other shops are on it", ownerId,
+                        deviceId, linked.size() - ours.size());
+                throw new AuthFailure(409, "device_in_other_shops");
+            }
+            // Keeps the time of an earlier block; the reason now says the owner removed it.
+            Sql.update(c, """
+                    UPDATE device SET revoked_at = COALESCE(revoked_at, ?), revoked_reason = 'owner_removed'
+                    WHERE id = ?""", now, deviceId);
+            int tokens = 0;
+            for (UUID userId : ours) {
+                tokens += Sql.update(c, """
+                        UPDATE refresh_token SET revoked_at = ?
+                        WHERE device_id = ? AND user_id = ? AND revoked_at IS NULL""", now, deviceId, userId);
+            }
+            int sellers = Sql.update(c, SharedPhones.FLAG_REMOVED + "device_id = ? AND shop_id IN (" + OWNERS_SHOPS
+                    + ")", now, now, deviceId, ownerId);
+            Sql.update(c, "UPDATE device_shop SET shared = false, updated_at = ? WHERE device_id = ? AND shared"
+                    + " AND shop_id IN (" + OWNERS_SHOPS + ")", now, deviceId, ownerId);
+            LOG.infof("owner %s removed device %s (%d users, %d live tokens, %d seller rows flagged)",
+                    ownerId, deviceId, ours.size(), tokens, sellers);
+        } catch (SQLException e) {
+            throw new IllegalStateException("remove device failed", e);
+        }
+    }
+
     /** The shops the given owner owns. One parameter. */
     private static final String OWNERS_SHOPS = """
             SELECT o.shop_id FROM membership o WHERE o.user_id = ? AND o.role = 'owner'""";
