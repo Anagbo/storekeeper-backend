@@ -77,12 +77,14 @@ Codes the client must handle:
 | Code | Status | Meaning |
 |---|---|---|
 | `invalid_<field>` | 400 | that field is missing or not valid |
-| `invalid_credentials` | 401 | unknown phone, wrong PIN or recovery code, **locked** user, disabled user, or a user with no shop. Locked and wrong PIN are the same answer on purpose |
-| `invalid_refresh` | 401 | refresh token unknown, expired, revoked, **reused** after rotation (the whole sign-in ends), its device revoked, or user disabled. The client signs in again with the PIN |
+| `invalid_credentials` | 401 | unknown phone, wrong PIN or recovery code, **locked** user, disabled user, or a user with no shop whom no owner removed. Locked and wrong PIN are the same answer on purpose |
+| `invalid_refresh` | 401 | refresh token unknown, expired, revoked, **reused** after rotation (the whole sign-in ends), or user disabled, when none of the access reasons below applies. The client signs in again with the PIN |
 | `pin_change_required` | 403 | the PIN is a temp PIN: call `change-pin` |
-| `device_revoked` | 403 | this `deviceId` was revoked by an owner; nobody can sign in on it |
+| `device_revoked` | 403 | this `deviceId` was removed or blocked by an owner; nobody can sign in on it. Also from refresh and sync. Body adds `message` |
+| `removed_from_shop` | 403 | an owner removed the person, who belongs to no shop now. From sync and refresh; from login and change-pin only after a correct PIN. Body adds `message` |
+| `moved_shop` | 403 | sync to the old shop of a person now in another shop of the same owner. Body adds `message`, `toShopId`, `toShopName`. Refresh and sign-in succeed with the new shop |
 | `unauthorized` | 401 | bearer endpoint called without a token, or with an expired, tampered, wrong-issuer or incomplete one (a claim missing, an unknown role). Sends `WWW-Authenticate: Bearer`. The client refreshes, then signs in again |
-| `forbidden` | 403 | the token is valid but its role or shops do not allow the call: a salesperson token on an owner endpoint, or a `shopId` (path, query or push body) not in the token. Sync also sends it when the salesperson was removed or moved, or the device is blocked |
+| `forbidden` | 403 | the token is valid but its role or shops do not allow the call: a salesperson token on an owner endpoint, or a `shopId` (path, query or push body) not in the token. Sync sends the access reasons above instead when one applies (`contract/README.md`, "Why access was lost") |
 | `owner_only` | 403 | the token says owner but the database no longer does. Treat it like `forbidden` |
 | `not_found` | 404 | reset-pin, staff remove and move: the user is not a salesperson of that shop; revoke: no user of the owner's shops is on that device; shared phone: no salesperson of the shop on that phone, or the person is not on its seller list |
 | `not_in_plan` | 403 | shop add: the owner's plan lacks `manage_shops` (`manage_staff` is never removed by a plan, so staff add and the shared-phone owner endpoints never give it) |
@@ -139,7 +141,7 @@ Errors: `400 invalid_phone|invalid_pin|invalid_name|invalid_userId|invalid_shopI
 | `deviceId` | string | yes | UUID |
 | `deviceName` | string | yes | 1 to 100 characters; renames the device |
 
-Errors: `400 invalid_phone|invalid_pin|invalid_deviceId|invalid_deviceName|invalid_body`, `401 invalid_credentials`, `403 pin_change_required`, `403 device_revoked`, `429 too_many_attempts`.
+Errors: `400 invalid_phone|invalid_pin|invalid_deviceId|invalid_deviceName|invalid_body`, `401 invalid_credentials`, `403 removed_from_shop` (only after a correct PIN), `403 pin_change_required`, `403 device_revoked`, `429 too_many_attempts`.
 
 ### `POST /v1/auth/change-pin` (no bearer) → `200` Session
 
@@ -151,7 +153,7 @@ Errors: `400 invalid_phone|invalid_pin|invalid_deviceId|invalid_deviceName|inval
 | `deviceId` | string | yes | UUID |
 | `deviceName` | string | yes | 1 to 100 characters |
 
-Ends every other session of the user. Errors: `400 invalid_phone|invalid_pin|invalid_newPin|invalid_deviceId|invalid_deviceName|invalid_body`, `401 invalid_credentials`, `403 device_revoked`, `429 too_many_attempts`.
+Ends every other session of the user. Errors: `400 invalid_phone|invalid_pin|invalid_newPin|invalid_deviceId|invalid_deviceName|invalid_body`, `401 invalid_credentials`, `403 removed_from_shop` (only after a correct PIN), `403 device_revoked`, `429 too_many_attempts`.
 
 ### `POST /v1/auth/recover-owner-pin` (no bearer) → `200` Session with a new `recoveryCode`
 
@@ -177,7 +179,7 @@ Errors: `401 unauthorized`, `403 forbidden` (salesperson token), `400 invalid_pi
 | `refreshToken` | string | yes | missing or blank is `401 invalid_refresh` |
 | `deviceId` | string | no | needed for the 2-minute grace window; send it always |
 
-Errors: `400 invalid_body`, `401 invalid_refresh`. Not rate limited.
+Errors: `400 invalid_body`, `401 invalid_refresh`, `403 removed_from_shop`, `403 device_revoked`. Not rate limited.
 
 ### `POST /v1/auth/logout` (no bearer) → `204`, no body
 
@@ -305,7 +307,10 @@ These look like gaps but are on purpose; do not "fix" them in the client or the 
   unknown phone. The client cannot tell a lock from a typo, so it should say "wrong phone or PIN,
   or too many tries: wait 15 minutes" rather than guess.
 - **Expired, reused and revoked refresh tokens get the same answer**: 401 `invalid_refresh`
-  (also for a revoked device or a disabled user). The client signs in again with the PIN in every case.
+  (also for a disabled user). The client signs in again with the PIN in every case. The exceptions
+  are the access reasons (decision 15): a stored token of a person an owner removed is
+  `403 removed_from_shop`, and one on a blocked phone `403 device_revoked`. Only a caller who holds
+  the token (or, at sign-in, the right PIN) hears them.
 - Both keep the server from telling a caller which phone numbers exist or what happened to an account.
 - **`logout` accepts `deviceId` but does not use it.** The body is the same as refresh, so the
   client can send what it has; the sign-in to end is found from the refresh token alone.

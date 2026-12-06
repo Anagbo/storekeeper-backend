@@ -442,7 +442,35 @@ class AuthContractTest {
         req.put("phone", s.phone);
         req.put("pin", StaffFixture.NEW_PIN);
         req.put("deviceId", s.deviceId.toString());
-        check(f, call(f, null, req, Map.of()));
+        Response res = call(f, null, req, Map.of());
+        check(f, res);
+        assertEquals(f.at("/response/message").asText(), res.path("message"));
+    }
+
+    @Test
+    void removedFromShop() {
+        StaffFixture s = StaffFixture.create(client);
+        StaffEndpointsTest.remove(s.owner.access(), s.owner.shopId, s.userId).statusCode(204);
+        ObjectNode f = load("errors/removed_from_shop.json");
+        Response res = call(f, s.access, null, Map.of("shopId", s.owner.shopId.toString()));
+        check(f, res);
+        assertEquals(f.at("/response/message").asText(), res.path("message"));
+    }
+
+    @Test
+    void movedShop() {
+        StaffFixture s = StaffFixture.create(client);
+        UUID second = UUID.randomUUID();
+        given().auth().oauth2(s.owner.access()).contentType(ContentType.JSON)
+                .body(Map.of("shopId", second.toString(), "shopName", "Kumasi Branch", "country", "GH"))
+                .post("/v1/shops").then().statusCode(201);
+        StaffEndpointsTest.move(s.owner.access(), s.owner.shopId, s.userId, second).statusCode(204);
+        ObjectNode f = load("errors/moved_shop.json");
+        Response res = call(f, s.access, null, Map.of("shopId", s.owner.shopId.toString()));
+        check(f, res);
+        assertEquals(f.at("/response/message").asText(), res.path("message"));
+        assertEquals(second.toString(), res.path("toShopId"));
+        assertEquals("Kumasi Branch", res.path("toShopName"));
     }
 
     @Test

@@ -10,6 +10,7 @@
   },
   "status": 403,
   "response": {
-    "error": "device_revoked"
+    "error": "device_revoked",
+    "message": "This phone was removed or blocked by the shop owner."
   }
 }

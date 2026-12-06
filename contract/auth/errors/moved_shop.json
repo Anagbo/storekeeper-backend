@@ -1,0 +1,13 @@
+{
+  "method": "GET",
+  "path": "/v1/sync/pull?shopId={shopId}",
+  "bearer": "salesperson",
+  "request": null,
+  "status": 403,
+  "response": {
+    "error": "moved_shop",
+    "message": "The owner moved you to another shop.",
+    "toShopId": "0193a8c0-0000-7000-8000-0000000000b2",
+    "toShopName": "Kumasi Branch"
+  }
+}
