@@ -143,4 +143,31 @@ class ReinstateStaffTest {
         client.changePin(s.phone, AGAIN_PIN, LAST_PIN, s.deviceId).statusCode(403)
                 .body("error", equalTo("device_revoked"));
     }
+
+    /** First blocked by the removal, then removed by the owner (the reason the remove endpoint writes). */
+    @Test
+    void aPhoneTheOwnerRemovedAfterTheStaffRemovalStaysBlocked() {
+        StaffFixture s = StaffFixture.create(client);
+        remove(s.owner.access(), s.owner.shopId, s.userId).statusCode(204);
+        setRevokedReason(s.deviceId, "owner_removed");
+        add(s.owner.access(), s.owner.shopId, "Kofi", s.phone).statusCode(201);
+        client.changePin(s.phone, AGAIN_PIN, LAST_PIN, s.deviceId).statusCode(403)
+                .body("error", equalTo("device_revoked"));
+        // On another phone they work again.
+        client.changePin(s.phone, AGAIN_PIN, LAST_PIN, UUID.randomUUID()).statusCode(200);
+    }
+
+    static void setRevokedReason(UUID deviceId, String reason) {
+        io.agroal.api.AgroalDataSource ds = io.quarkus.arc.Arc.container()
+                .instance(io.agroal.api.AgroalDataSource.class).get();
+        try (java.sql.Connection c = ds.getConnection();
+                java.sql.PreparedStatement ps = c.prepareStatement(
+                        "UPDATE device SET revoked_reason = ? WHERE id = ? AND revoked_at IS NOT NULL")) {
+            ps.setString(1, reason);
+            ps.setObject(2, deviceId);
+            org.junit.jupiter.api.Assertions.assertEquals(1, ps.executeUpdate(), "the phone is not blocked");
+        } catch (java.sql.SQLException e) {
+            throw new IllegalStateException(e);
+        }
+    }
 }

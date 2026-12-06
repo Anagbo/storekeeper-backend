@@ -531,11 +531,14 @@ public class AuthService {
                 rs -> 1, ownerId, user.id()) == null) {
             throw new AuthFailure(409, "phone_in_use");
         }
-        // A device blocked for another reason, before or after, has another revoked_at and stays blocked.
+        // Only what this removal blocked: staff_removed at its time. A plain block made before has
+        // another time and no reason; a phone the owner removed (owner_removed) stays blocked even
+        // when it was first blocked by this removal.
         Sql.update(c, """
                 UPDATE device d SET revoked_at = NULL, revoked_reason = NULL
                 FROM staff_removal r JOIN device_user du ON du.user_id = r.user_id
-                WHERE r.user_id = ? AND d.id = du.device_id AND d.revoked_at = r.removed_at""", user.id());
+                WHERE r.user_id = ? AND d.id = du.device_id AND d.revoked_at = r.removed_at
+                  AND d.revoked_reason = 'staff_removed'""", user.id());
         Sql.update(c, "DELETE FROM staff_removal WHERE user_id = ?", user.id());
         Sql.update(c, "UPDATE app_user SET name = ? WHERE id = ?", name, user.id());
         setPin(c, user.id(), tempPin, true);
