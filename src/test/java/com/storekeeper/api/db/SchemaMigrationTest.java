@@ -160,9 +160,14 @@ class SchemaMigrationTest {
 
     @Test
     void v9SeedsThePlansAndGivesEveryAccountPilot() throws SQLException {
-        assertEquals(List.of("free \"all\" {}", "paid \"all\" {}", "pilot \"all\" {}"),
+        assertEquals(List.of("paid \"all\" {}", "pilot \"all\" {}"),
                 list("SELECT plan_id || ' ' || capabilities::text || ' ' || limits::text FROM plans "
-                        + "WHERE plan_id = ANY (string_to_array(?, ',')) ORDER BY plan_id", "pilot,free,paid"));
+                        + "WHERE plan_id = ANY (string_to_array(?, ',')) ORDER BY plan_id", "pilot,paid"));
+        // V13: free is everything the roles allow except reports, profit and costs, one salesperson, one shop.
+        assertEquals(List.of("19 false {\"max_shops\": 1, \"max_salespersons\": 1}"),
+                list("SELECT jsonb_array_length(capabilities) || ' ' "
+                        + "|| jsonb_exists_any(capabilities, ARRAY['view_reports', 'view_profit', 'set_costs']) || ' ' || limits::text "
+                        + "FROM plans WHERE plan_id = ?", "free"));
         UUID owner = UUID.randomUUID();
         try (Connection c = dataSource.getConnection()) {
             run(c, "INSERT INTO app_user (id, phone, pin_hash, role) VALUES (?, ?, 'x', 'owner')", owner, "t" + owner);

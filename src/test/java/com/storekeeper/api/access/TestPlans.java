@@ -33,6 +33,32 @@ public final class TestPlans {
         return planId;
     }
 
+    /** Puts the owner on an existing plan ({@code pilot}, {@code free}), the SQL an operator would run. */
+    public static void put(UUID ownerId, String planId) {
+        update("UPDATE app_user SET plan_id = ? WHERE id = ? AND role = 'owner'", planId, ownerId);
+    }
+
+    /** Sets the owner's {@code plan_ends_at} to now plus {@code interval} (such as {@code '-1 day'}); null clears it. */
+    public static void endsIn(UUID ownerId, String interval) {
+        if (interval == null) {
+            update("UPDATE app_user SET plan_ends_at = NULL WHERE id = ? AND role = 'owner'", ownerId);
+        } else {
+            update("UPDATE app_user SET plan_ends_at = now() + ?::interval WHERE id = ? AND role = 'owner'",
+                    interval, ownerId);
+        }
+    }
+
+    private static void update(String sql, Object... params) {
+        AgroalDataSource ds = Arc.container().instance(AgroalDataSource.class).get();
+        try (Connection c = ds.getConnection()) {
+            if (run(c, sql, params) != 1) {
+                throw new IllegalStateException("no owner in " + java.util.Arrays.toString(params));
+            }
+        } catch (SQLException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     /** Every capability but {@code removed}, as a JSON list. */
     public static String allBut(Capability... removed) {
         Set<Capability> keep = EnumSet.allOf(Capability.class);
