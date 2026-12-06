@@ -138,6 +138,53 @@ class LogSafetyTest {
         }
     }
 
+    /**
+     * Access reasons (removed_from_shop, moved_shop, device_revoked) on sync, refresh and sign-in,
+     * right PIN and wrong. No PIN, token or full phone in the log.
+     */
+    @Test
+    void logsOfAccessReasonsHoldNoSecrets() {
+        StaffFixture removed = StaffFixture.create(client);
+        StaffEndpointsTest.remove(removed.owner.access(), removed.owner.shopId, removed.userId).statusCode(204);
+        StaffEndpointsTest.pull(removed.access, removed.owner.shopId).statusCode(403);
+        client.refresh(removed.refresh).statusCode(403);
+        client.login(removed.phone, "907153", removed.deviceId).statusCode(401);
+        client.login(removed.phone, StaffFixture.NEW_PIN, removed.deviceId).statusCode(403);
+
+        StaffFixture moved = StaffFixture.create(client);
+        UUID second = UUID.randomUUID();
+        given().auth().oauth2(moved.owner.access()).contentType(ContentType.JSON)
+                .body(Map.of("shopId", second.toString(), "shopName", "Second", "country", "GH"))
+                .post("/v1/shops").then().statusCode(201);
+        StaffEndpointsTest.move(moved.owner.access(), moved.owner.shopId, moved.userId, second).statusCode(204);
+        StaffEndpointsTest.pull(moved.access, moved.owner.shopId).statusCode(403);
+
+        StaffFixture phone = StaffFixture.create(client);
+        given().auth().oauth2(phone.owner.access()).post("/v1/devices/" + phone.deviceId + "/remove")
+                .then().statusCode(204);
+        StaffEndpointsTest.pull(phone.access, phone.owner.shopId).statusCode(403);
+        client.refresh(phone.refresh).statusCode(403);
+        client.login(phone.phone, StaffFixture.NEW_PIN, phone.deviceId).statusCode(403);
+
+        List<String> secrets = new ArrayList<>();
+        for (StaffFixture s : List.of(removed, moved, phone)) {
+            secrets.addAll(List.of(s.phone, s.phone.substring(1), s.owner.phone, s.owner.phone.substring(1),
+                    s.access, s.refresh, s.owner.access(), s.owner.refresh()));
+        }
+        List<String> pins = List.of(StaffFixture.NEW_PIN, StaffFixture.TEMP_PIN, AuthClient.PIN, "907153");
+        assertTrue(lines.stream().anyMatch(l -> l.contains("removed from their shop")),
+                "expected the removed sign-in line");
+        for (String line : List.copyOf(lines)) {
+            for (String s : secrets) {
+                assertFalse(line.contains(s), "log line leaks a token or full phone: " + line);
+            }
+            String bare = line.replaceAll("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", "");
+            for (String pin : pins) {
+                assertFalse(bare.contains(pin), "log line leaks a PIN: " + line);
+            }
+        }
+    }
+
     /** Seller PINs: set, reset, changed on the phone, refused. No PIN, salt or hash in the log. */
     @Test
     void logsHoldNoSellerPinSaltOrHash() {

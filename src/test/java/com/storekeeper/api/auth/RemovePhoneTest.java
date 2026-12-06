@@ -55,10 +55,11 @@ class RemovePhoneTest {
         removePhone(s.owner.access(), s.deviceId).statusCode(204);
 
         devices(s.owner.access()).body("id", not(hasItem(s.deviceId.toString())));
-        client.refresh(s.refresh).statusCode(401);
+        client.refresh(s.refresh).statusCode(403).body("error", equalTo("device_revoked"));
         // The access token is still unexpired; sync checks the device as it is now.
-        ReinstateStaffTest.push(s.access, s.owner.shopId, s.deviceId, s.userId).statusCode(403);
-        StaffEndpointsTest.pull(s.access, s.owner.shopId).statusCode(403);
+        ReinstateStaffTest.push(s.access, s.owner.shopId, s.deviceId, s.userId).statusCode(403)
+                .body("error", equalTo("device_revoked"));
+        StaffEndpointsTest.pull(s.access, s.owner.shopId).statusCode(403).body("error", equalTo("device_revoked"));
         // Signing in again on it is refused and it never comes back to the list.
         client.login(s.phone, StaffFixture.NEW_PIN, s.deviceId).statusCode(403)
                 .body("error", equalTo("device_revoked"));

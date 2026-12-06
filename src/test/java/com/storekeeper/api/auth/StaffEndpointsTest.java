@@ -131,10 +131,11 @@ class StaffEndpointsTest {
         remove(s.owner.access(), s.owner.shopId, s.userId).statusCode(204);
 
         // The access token is still within its 15 minutes, but sync refuses it.
-        push(s, s.owner.shopId).statusCode(403).body("error", equalTo("forbidden"));
+        push(s, s.owner.shopId).statusCode(403).body("error", equalTo("removed_from_shop"));
         pull(s.access, s.owner.shopId).statusCode(403);
-        client.refresh(s.refresh).statusCode(401);
-        client.login(s.phone, StaffFixture.NEW_PIN, UUID.randomUUID()).statusCode(401);
+        client.refresh(s.refresh).statusCode(403).body("error", equalTo("removed_from_shop"));
+        client.login(s.phone, StaffFixture.NEW_PIN, UUID.randomUUID())
+                .statusCode(403).body("error", equalTo("removed_from_shop"));
         client.login(s.owner.phone, AuthClient.PIN, s.deviceId)
                 .statusCode(403).body("error", equalTo("device_revoked"));
 
@@ -149,7 +150,7 @@ class StaffEndpointsTest {
         String ownerRefresh = client.login(s.owner.phone, AuthClient.PIN, s.deviceId).statusCode(200)
                 .extract().path("refreshToken");
         remove(s.owner.access(), s.owner.shopId, s.userId).statusCode(204);
-        client.refresh(s.refresh).statusCode(401);
+        client.refresh(s.refresh).statusCode(403).body("error", equalTo("removed_from_shop"));
         client.refresh(ownerRefresh).statusCode(200);
     }
 

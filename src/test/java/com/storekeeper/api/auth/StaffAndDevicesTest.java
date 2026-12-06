@@ -140,7 +140,7 @@ class StaffAndDevicesTest {
                 .then().statusCode(200)
                 .body("endedSessionsFor", contains(s.userId))
                 .body("deviceBlocked", equalTo(true));
-        client.refresh(s.refresh).statusCode(401);
+        client.refresh(s.refresh).statusCode(403).body("error", equalTo("device_revoked"));
         client.login(s.phone, StaffFixture.NEW_PIN, s.deviceId)
                 .statusCode(403).body("error", equalTo("device_revoked"));
         given().auth().oauth2(s.owner.access()).get("/v1/devices")
@@ -244,8 +244,8 @@ class StaffAndDevicesTest {
                 .then().statusCode(200)
                 .body("endedSessionsFor", containsInAnyOrder(ownerId, s.userId))
                 .body("deviceBlocked", equalTo(true));
-        client.refresh(ownerRefresh).statusCode(401);
-        client.refresh(s.refresh).statusCode(401);
+        client.refresh(ownerRefresh).statusCode(403).body("error", equalTo("device_revoked"));
+        client.refresh(s.refresh).statusCode(403).body("error", equalTo("device_revoked"));
         client.login(s.owner.phone, AuthClient.PIN, s.deviceId).statusCode(403).body("error", equalTo("device_revoked"));
         client.login(s.phone, StaffFixture.NEW_PIN, s.deviceId).statusCode(403).body("error", equalTo("device_revoked"));
         client.refresh(s.owner.refresh()).statusCode(200); // the owner's own phone is untouched
