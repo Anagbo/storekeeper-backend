@@ -142,10 +142,11 @@ public class AuthService {
         Instant now = clock.now();
         try (Connection c = dataSource.getConnection()) {
             User user = checkPin(c, phone, pin, now);
+            // After the PIN check, so a removed number cannot be found by trying numbers.
+            Access access = access(c, user.id());
             if (user.mustChangePin()) {
                 throw new AuthFailure(403, "pin_change_required");
             }
-            Access access = access(c, user.id());
             attachDevice(c, user.id(), deviceId, deviceName, now);
             return issue(c, user.id(), access, deviceId, null, null, now, null);
         } catch (SQLException e) {
@@ -298,7 +299,7 @@ public class AuthService {
                 if (graceApplies(c, t, rawDeviceId, now)) {
                     Access access = accessOrNull(c, t.userId());
                     if (access == null) {
-                        throw AuthFailure.invalidRefresh();
+                        throw refreshRefusal(c, t);
                     }
                     // The earlier replacement never reached the phone: revoke it, issue another.
                     Sql.update(c, "UPDATE refresh_token SET revoked_at = ? WHERE id = ?", now, t.replacedBy());
@@ -315,14 +316,15 @@ public class AuthService {
                         now, t.familyId());
                 LOG.warnf("refresh token reused for user %s on device %s: family %s revoked (%d live)",
                         t.userId(), t.deviceId(), t.familyId(), n);
-                throw AuthFailure.invalidRefresh();
+                throw refreshRefusal(c, t);
             }
+            // A removal or a block also revoked the token: say why, not only that it is dead.
             if (!t.live(now)) {
-                throw AuthFailure.invalidRefresh();
+                throw refreshRefusal(c, t);
             }
             Access access = accessOrNull(c, t.userId());
             if (access == null) {
-                throw AuthFailure.invalidRefresh();
+                throw refreshRefusal(c, t);
             }
             UUID next = UUID.randomUUID();
             Sql.update(c, "UPDATE refresh_token SET rotated_at = ?, replaced_by = ? WHERE id = ?", now, next, t.id());
@@ -898,12 +900,36 @@ public class AuthService {
         Sql.update(c, "UPDATE app_user SET failed_attempts = 0, locked_until = NULL WHERE id = ?", user.id());
     }
 
+    /**
+     * Role and shops of a user who proved who they are. A user with no shop is 403
+     * {@code removed_from_shop} when an owner removed them, else 401 {@code invalid_credentials}.
+     * Never call it before the PIN or code is checked: it would tell which numbers were removed.
+     */
     private Access access(Connection c, UUID userId) throws SQLException {
         Access a = accessOrNull(c, userId);
         if (a == null) {
+            if (AccessReasons.removed(c, userId)) {
+                LOG.infof("sign-in refused for user %s: removed from their shop", userId);
+                throw AuthFailure.removedFromShop();
+            }
             throw AuthFailure.invalidCredentials();
         }
         return a;
+    }
+
+    /**
+     * The answer to a stored refresh token that cannot be used: {@code removed_from_shop} when an
+     * owner removed the user, {@code device_revoked} when the phone is blocked, else
+     * {@code invalid_refresh}. Read every time, so the phone hears it on every later try.
+     */
+    private static AuthFailure refreshRefusal(Connection c, StoredToken t) throws SQLException {
+        if (AccessReasons.removed(c, t.userId())) {
+            return AuthFailure.removedFromShop();
+        }
+        if (t.deviceRevokedAt() != null) {
+            return AuthFailure.deviceRevoked();
+        }
+        return AuthFailure.invalidRefresh();
     }
 
     /**
@@ -978,7 +1004,7 @@ public class AuthService {
     private static void requireUsableDevice(Connection c, UUID deviceId) throws SQLException {
         if (Boolean.TRUE.equals(Sql.one(c, "SELECT revoked_at IS NOT NULL FROM device WHERE id = ? FOR UPDATE",
                 rs -> rs.getBoolean(1), deviceId))) {
-            throw new AuthFailure(403, "device_revoked");
+            throw AuthFailure.deviceRevoked();
         }
     }
 
