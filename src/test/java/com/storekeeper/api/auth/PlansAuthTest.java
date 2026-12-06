@@ -49,7 +49,7 @@ class PlansAuthTest {
                 "{\"max_shops\": 1, \"max_salespersons\": 3}");
         Map<String, Object> owner = client.refresh(s.owner.refresh(), s.owner.deviceId).statusCode(200)
                 .extract().jsonPath().getMap("");
-        assertSession(owner, "owner", List.of("sell", "take_debt_payment", "view_today", "view_reports"),
+        assertSession(owner, "owner", List.of("sell", "take_debt_payment", "view_today", "view_reports", "manage_staff"),
                 Map.of("max_salespersons", 3, "max_shops", 1), plan);
         assertSession(client.refresh(s.refresh, s.deviceId).statusCode(200).extract().jsonPath().getMap(""),
                 "salesperson", List.of("sell", "take_debt_payment", "view_today"),
@@ -117,11 +117,11 @@ class PlansAuthTest {
     }
 
     @Test
-    void addASalespersonNeedsManageStaffButRemovingNeverDoes() {
+    void manageStaffIsNeverRemovedSoOnlyTheLimitStopsAddingAndRemovingNeverDoes() {
         StaffFixture s = StaffFixture.create(client);
         TestPlans.give(owner(s.owner), "[]", "{\"max_salespersons\": 0}");
         addStaff(s.owner, s.owner.shopId, AuthClient.newPhone()).statusCode(403)
-                .body("error", org.hamcrest.Matchers.equalTo("not_in_plan"));
+                .body("error", org.hamcrest.Matchers.equalTo("limit_reached"));
         StaffEndpointsTest.remove(s.owner.access(), s.owner.shopId, s.userId).statusCode(204);
     }
 

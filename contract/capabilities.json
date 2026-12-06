@@ -9,7 +9,7 @@
     "owner": "all",
     "salesperson": ["sell", "take_debt_payment", "view_today", "view_owed", "manage_customers", "view_items", "receive_stock"]
   },
-  "neverRemovedByAPlan": ["sell", "take_debt_payment"],
+  "neverRemovedByAPlan": ["sell", "take_debt_payment", "manage_staff"],
   "limits": {
     "enforced": ["max_salespersons", "max_shops"],
     "reserved": ["history_days", "max_items", "max_customers"]

@@ -15,8 +15,8 @@ class PlanTest {
     @Test
     void effectiveIsTheRoleAndThePlan() {
         Plan p = Plans.parse("t", "[\"view_reports\", \"receive_stock\", \"view_today\"]", "{}");
-        assertEquals(Set.of(Capability.SELL, Capability.TAKE_DEBT_PAYMENT, Capability.VIEW_REPORTS,
-                Capability.RECEIVE_STOCK, Capability.VIEW_TODAY), p.effective(Role.OWNER));
+        assertEquals(Set.of(Capability.SELL, Capability.TAKE_DEBT_PAYMENT, Capability.MANAGE_STAFF,
+                Capability.VIEW_REPORTS, Capability.RECEIVE_STOCK, Capability.VIEW_TODAY), p.effective(Role.OWNER));
         assertEquals(Set.of(Capability.SELL, Capability.TAKE_DEBT_PAYMENT, Capability.RECEIVE_STOCK,
                 Capability.VIEW_TODAY), p.effective(Role.SALESPERSON));
     }
@@ -26,13 +26,27 @@ class PlanTest {
         for (String caps : new String[] {"[]", "[\"view_reports\"]"}) {
             Plan p = Plans.parse("t", caps, "{}");
             for (Role role : Role.values()) {
-                assertTrue(p.effective(role).containsAll(Capability.NEVER_REMOVED), caps + " " + role);
+                // The role still limits: a salesperson never had manage_staff.
+                Set<Capability> expected = new java.util.HashSet<>(Capability.NEVER_REMOVED);
+                expected.retainAll(Capability.forRole(role));
+                assertTrue(p.effective(role).containsAll(expected), caps + " " + role);
             }
-            assertTrue(p.allows(Set.of(Capability.SELL, Capability.TAKE_DEBT_PAYMENT)));
+            assertTrue(p.allows(Set.of(Capability.SELL, Capability.TAKE_DEBT_PAYMENT, Capability.MANAGE_STAFF)));
             assertFalse(p.allows(Set.of(Capability.SELL, Capability.RECORD_EXPENSES)));
         }
         Plan direct = new Plan("t", Set.of(), Map.of());
         assertEquals(Capability.NEVER_REMOVED, direct.allowed());
+    }
+
+    @Test
+    void aPlanThatListsNoManageStaffStillGivesItToAnOwner() {
+        assertEquals(Set.of(Capability.SELL, Capability.TAKE_DEBT_PAYMENT, Capability.MANAGE_STAFF),
+                Capability.NEVER_REMOVED);
+        Plan p = Plans.parse("t", "[\"view_today\"]", "{}");
+        assertFalse(p.allowed().contains(Capability.VIEW_REPORTS));
+        assertTrue(p.effective(Role.OWNER).contains(Capability.MANAGE_STAFF));
+        assertTrue(p.allows(Set.of(Capability.MANAGE_STAFF)));
+        assertFalse(p.effective(Role.SALESPERSON).contains(Capability.MANAGE_STAFF));
     }
 
     @Test
@@ -52,6 +66,7 @@ class PlanTest {
     @Test
     void unknownCapabilityNamesAreNo() {
         Plan p = Plans.parse("t", "[\"fly\", \"view_reports\"]", "{}");
-        assertEquals(Set.of(Capability.SELL, Capability.TAKE_DEBT_PAYMENT, Capability.VIEW_REPORTS), p.allowed());
+        assertEquals(Set.of(Capability.SELL, Capability.TAKE_DEBT_PAYMENT, Capability.MANAGE_STAFF,
+                Capability.VIEW_REPORTS), p.allowed());
     }
 }

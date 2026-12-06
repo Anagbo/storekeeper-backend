@@ -43,8 +43,8 @@ public enum Capability {
     public static final Set<Capability> SALESPERSON = Set.copyOf(EnumSet.of(SELL, TAKE_DEBT_PAYMENT, VIEW_TODAY,
             VIEW_OWED, MANAGE_CUSTOMERS, VIEW_ITEMS, RECEIVE_STOCK));
 
-    /** Never removed by a plan: a lapsed plan can limit many things, never selling. */
-    public static final Set<Capability> NEVER_REMOVED = Set.copyOf(EnumSet.of(SELL, TAKE_DEBT_PAYMENT));
+    /** Never removed by a plan: a lapsed plan can limit many things, never selling, debt payments or managing staff. */
+    public static final Set<Capability> NEVER_REMOVED = Set.copyOf(EnumSet.of(SELL, TAKE_DEBT_PAYMENT, MANAGE_STAFF));
 
     private static final Map<String, Capability> BY_NAME =
             Arrays.stream(values()).collect(Collectors.toUnmodifiableMap(Capability::wireName, Function.identity()));
