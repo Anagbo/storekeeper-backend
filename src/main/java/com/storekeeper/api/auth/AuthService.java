@@ -533,7 +533,7 @@ public class AuthService {
         }
         // A device blocked for another reason, before or after, has another revoked_at and stays blocked.
         Sql.update(c, """
-                UPDATE device d SET revoked_at = NULL
+                UPDATE device d SET revoked_at = NULL, revoked_reason = NULL
                 FROM staff_removal r JOIN device_user du ON du.user_id = r.user_id
                 WHERE r.user_id = ? AND d.id = du.device_id AND d.revoked_at = r.removed_at""", user.id());
         Sql.update(c, "DELETE FROM staff_removal WHERE user_id = ?", user.id());
@@ -633,7 +633,9 @@ public class AuthService {
                 if (shared) {
                     Sql.update(c, "DELETE FROM device_user WHERE device_id = ? AND user_id = ?", deviceId, userId);
                 } else {
-                    Sql.update(c, "UPDATE device SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", now, deviceId);
+                    Sql.update(c, """
+                            UPDATE device SET revoked_at = ?, revoked_reason = 'staff_removed'
+                            WHERE id = ? AND revoked_at IS NULL""", now, deviceId);
                 }
             }
             LOG.infof("owner %s removed salesperson %s from shop %s (%d devices)", ownerId, userId, shopId,
