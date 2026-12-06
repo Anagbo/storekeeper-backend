@@ -174,6 +174,16 @@ public class SyncService {
         }
     }
 
+    /** The 403 for a caller whose token does not list {@code shopId} (see {@link SyncAccess#refusal}). */
+    @Transactional
+    public RuntimeException refusal(Caller caller, UUID shopId) {
+        try (Connection c = dataSource.getConnection()) {
+            return SyncAccess.refusal(c, caller, shopId);
+        } catch (SQLException e) {
+            throw new IllegalStateException("access check failed", e);
+        }
+    }
+
     @Transactional
     public PushResult push(Caller caller, UUID shopId, List<Checked<Event>> events, List<Checked<Thing>> things) {
         List<String> accepted = new ArrayList<>();

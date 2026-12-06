@@ -67,7 +67,7 @@ public class SyncResource {
         uuid(batch, "batchId");
         JsonNode events = array(batch, "events");
         JsonNode things = array(batch, "things");
-        Caller caller = callers.requireShop(shopId);
+        Caller caller = caller(shopId);
         if (events.size() + things.size() > MAX_RECORDS) {
             return tooLarge();
         }
@@ -99,8 +99,21 @@ public class SyncResource {
         if (since < 0 || limit < 1) {
             throw new BadRequestException("since must be >= 0 and limit >= 1");
         }
-        Caller caller = callers.requireShop(shop);
+        Caller caller = caller(shop);
         return sync.pull(caller, shop, since, Math.min(limit, MAX_PULL));
+    }
+
+    /**
+     * The caller, if the token lists {@code shopId}. Otherwise 403, with the reason when one
+     * applies: a moved person's token from a later refresh no longer lists the old shop, and the
+     * phone must still hear {@code moved_shop} (or {@code removed_from_shop}, {@code device_revoked}).
+     */
+    private Caller caller(UUID shopId) {
+        Caller caller = callers.current();
+        if (!caller.mayAccess(shopId)) {
+            throw sync.refusal(caller, shopId);
+        }
+        return caller;
     }
 
     private static Response tooLarge() {
