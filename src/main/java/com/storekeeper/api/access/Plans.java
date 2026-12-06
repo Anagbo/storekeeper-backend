@@ -28,8 +28,15 @@ public final class Plans {
 
     /** The owner of a shop (the first, should there ever be more than one). One parameter: the shop. */
     private static final String SHOP_OWNER_PLAN = """
-            SELECT o.plan_id FROM membership om JOIN app_user o ON o.id = om.user_id
-            WHERE om.shop_id = ? AND om.role = 'owner' ORDER BY om.created_at, om.user_id LIMIT 1""";
+            SELECT %s FROM membership om JOIN app_user o ON o.id = om.user_id
+            WHERE om.shop_id = ? AND om.role = 'owner' ORDER BY om.created_at, om.user_id LIMIT 1"""
+            .formatted(effectiveId("o"));
+
+    /** The plan id of an owner row, or {@code free} once its {@code plan_ends_at} has passed. */
+    private static String effectiveId(String owner) {
+        return "CASE WHEN %1$s.plan_ends_at IS NOT NULL AND %1$s.plan_ends_at <= now() THEN '%2$s' ELSE %1$s.plan_id END"
+                .formatted(owner, Plan.FREE);
+    }
 
     private Plans() {
     }
@@ -43,12 +50,12 @@ public final class Plans {
     public static Plan forUser(Connection c, UUID userId) throws SQLException {
         return read(c, """
                 SELECT COALESCE(
-                  (SELECT u.plan_id FROM app_user u WHERE u.id = ? AND u.role = 'owner'),
-                  (SELECT o.plan_id FROM membership m
+                  (SELECT %s FROM app_user u WHERE u.id = ? AND u.role = 'owner'),
+                  (SELECT %s FROM membership m
                    JOIN membership om ON om.shop_id = m.shop_id AND om.role = 'owner'
                    JOIN app_user o ON o.id = om.user_id
                    WHERE m.user_id = ? ORDER BY m.shop_id, om.created_at, om.user_id LIMIT 1),
-                  ?)""", userId, userId, Plan.PILOT);
+                  ?)""".formatted(effectiveId("u"), effectiveId("o")), userId, userId, Plan.PILOT);
     }
 
     private static Plan read(Connection c, String planIdQuery, Object... params) throws SQLException {

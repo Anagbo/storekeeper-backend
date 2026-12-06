@@ -23,6 +23,9 @@ public record Plan(String planId, Set<Capability> allowed, Map<String, Long> lim
     /** The plan of every existing account: everything on, no limits. */
     public static final String PILOT = "pilot";
 
+    /** The plan an owner falls back to when their plan has ended ({@code plan_ends_at} in the past). */
+    public static final String FREE = "free";
+
     /** Limit names. Only the first two are enforced; the rest are reserved. */
     public static final String MAX_SALESPERSONS = "max_salespersons";
     public static final String MAX_SHOPS = "max_shops";
