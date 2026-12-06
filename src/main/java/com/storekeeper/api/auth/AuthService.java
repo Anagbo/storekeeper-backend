@@ -675,7 +675,8 @@ public class AuthService {
     /**
      * Devices on which a user of one of the owner's shops (the owner included) signed in.
      * Each lists only those users, never users of other shops who share the device, and names the
-     * one of them who signed in last as {@code signedInUserId}.
+     * one of them who signed in last as {@code signedInUserId}. A phone the owner removed
+     * ({@link #removeDevice}) is left out for good; a blocked one shows with {@code revokedAt}.
      */
     @Transactional
     public List<AuthApi.Device> devices(UUID ownerId) {
@@ -703,6 +704,7 @@ public class AuthService {
                     JOIN app_user u ON u.id = du.user_id
                     WHERE du.user_id IN (""" + OWNERS_SHOP_USERS + """
                     )
+                      AND d.revoked_reason IS DISTINCT FROM 'owner_removed'
                     ORDER BY d.registered_at, d.id, du.last_login_at DESC, du.user_id""",
                     rs -> new Row(new AuthApi.Device(rs.getString("id"), rs.getString("name"),
                             Sql.instant(rs, "registered_at").toEpochMilli(), ms(Sql.instant(rs, "last_seen_at")),
