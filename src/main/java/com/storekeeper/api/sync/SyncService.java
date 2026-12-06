@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.storekeeper.api.access.Caller;
+import com.storekeeper.api.access.Capability;
 import com.storekeeper.api.access.Plan;
 import com.storekeeper.api.access.Plans;
 import com.storekeeper.api.auth.AuthClock;
@@ -187,15 +188,13 @@ public class SyncService {
             for (Checked<Event> e : events) {
                 String reason = !e.ok() ? e.reason() : rejectPushedRecords ? DEV_FORCED_REJECTION
                         : sellers.refuses(e.record()) && !identical(c, e.record()) ? PushRecords.INVALID_SOLD_BY
-                        : !plan.allows(RolePermissions.neededForEvent(e.record().type(), e.record().reversalOf(),
-                                e.record().payload())) ? Plan.NOT_IN_PLAN
+                        : outsidePlan(c, plan, e.record()) ? Plan.NOT_IN_PLAN
                         : applyEvent(c, e.record());
                 record(e.id(), reason, accepted, rejected);
             }
             for (Checked<Thing> t : things) {
                 String reason = !t.ok() ? t.reason() : rejectPushedRecords ? DEV_FORCED_REJECTION
-                        : !plan.allows(RolePermissions.neededForThing(t.record().kind(), t.record().changes()))
-                                ? Plan.NOT_IN_PLAN
+                        : outsidePlan(c, plan, t.record()) ? Plan.NOT_IN_PLAN
                         : applyThing(c, t.record());
                 record(t.id(), reason, accepted, rejected);
             }
@@ -205,6 +204,68 @@ public class SyncService {
         } catch (SQLException e) {
             throw new IllegalStateException("push failed", e);
         }
+    }
+
+    /**
+     * True when the plan does not allow what the event needs. One exception: a plan without
+     * {@code set_costs} still accepts an event that is stored already, identical, so a retried push
+     * of an earlier stock arrival is not refused.
+     */
+    private boolean outsidePlan(Connection c, Plan plan, Event e) throws SQLException {
+        Set<Capability> needed = RolePermissions.neededForEvent(e.type(), e.reversalOf(), e.payload());
+        if (plan.allows(needed)) {
+            return false;
+        }
+        return !onlyCostsMissing(plan, needed) || !identical(c, e);
+    }
+
+    /**
+     * True when the plan does not allow what the thing change needs. A plan without
+     * {@code set_costs} accepts a change whose cost fields hold what the server holds already (a
+     * price edit that re-sends the unchanged cost); a new or different cost, or a cleared one, is refused.
+     */
+    private boolean outsidePlan(Connection c, Plan plan, Thing t) throws SQLException {
+        Set<Capability> needed = RolePermissions.neededForThing(t.kind(), t.changes());
+        if (plan.allows(needed)) {
+            return false;
+        }
+        return !onlyCostsMissing(plan, needed) || costChanged(c, t);
+    }
+
+    private static boolean onlyCostsMissing(Plan plan, Set<Capability> needed) {
+        return needed.stream().filter(n -> !plan.allows(Set.of(n))).allMatch(n -> n == Capability.SET_COSTS);
+    }
+
+    /** True when a cost field in the change differs from what the server holds (absent counts as null). */
+    private boolean costChanged(Connection c, Thing t) throws SQLException {
+        ObjectNode stored = null;
+        try (PreparedStatement ps = c.prepareStatement("SELECT data::text FROM thing WHERE id = ? AND shop_id = ?")) {
+            ps.setObject(1, t.id());
+            ps.setObject(2, t.shopId());
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    stored = (ObjectNode) mapper.readTree(rs.getString(1));
+                }
+            }
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("thing is not readable", e);
+        }
+        for (String field : OwnerOnly.thingFields(t.kind())) {
+            if (t.changes().has(field) && !sameValue(t.changes().get(field), stored == null ? null : stored.get(field))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Equal values; null and missing are the same, and numbers compare by value (900 and 900.0 are equal). */
+    private static boolean sameValue(JsonNode a, JsonNode b) {
+        boolean aNull = a == null || a.isNull();
+        boolean bNull = b == null || b.isNull();
+        if (aNull || bNull) {
+            return aNull && bNull;
+        }
+        return a.isNumber() && b.isNumber() ? a.decimalValue().compareTo(b.decimalValue()) == 0 : a.equals(b);
     }
 
     /**
