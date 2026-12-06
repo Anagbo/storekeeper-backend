@@ -1,6 +1,8 @@
 package com.storekeeper.api.sync;
 
 import com.storekeeper.api.access.Caller;
+import com.storekeeper.api.auth.AccessReasons;
+import com.storekeeper.api.auth.AuthFailure;
 import jakarta.ws.rs.ForbiddenException;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -37,8 +39,9 @@ final class SyncAccess {
     }
 
     /**
-     * 403 unless the caller still has this role in the shop and their device is not blocked.
-     * A shop that was never registered has no members; that case is left to the caller.
+     * 403 unless the caller still has this role in the shop and their device is not blocked. The
+     * 403 says why when it can ({@link #refusal}). A shop that was never registered has no members;
+     * that case is left to the caller.
      */
     static void require(Connection c, Caller caller, UUID shopId) throws SQLException {
         try (PreparedStatement ps = c.prepareStatement("""
@@ -53,9 +56,18 @@ final class SyncAccess {
             try (ResultSet rs = ps.executeQuery()) {
                 rs.next();
                 if (!rs.getBoolean(1)) {
-                    throw new ForbiddenException("access ended");
+                    throw refusal(c, caller, shopId);
                 }
             }
         }
+    }
+
+    /**
+     * Why the caller may not sync {@code shopId}: {@code removed_from_shop}, {@code device_revoked}
+     * or {@code moved_shop} (see {@link AccessReasons#forSync}), else the generic 403 {@code forbidden}.
+     */
+    static RuntimeException refusal(Connection c, Caller caller, UUID shopId) throws SQLException {
+        AuthFailure reason = AccessReasons.forSync(c, caller.userId(), caller.deviceId(), shopId);
+        return reason != null ? reason : new ForbiddenException("access ended");
     }
 }

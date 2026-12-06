@@ -15,8 +15,40 @@ public class AuthFailure extends WebApplicationException {
     /** Unknown phone, wrong PIN, locked or disabled user: always the same answer. */
     public static final String INVALID_CREDENTIALS = "invalid_credentials";
 
+    /** The owner removed or blocked the phone (403). */
+    public static final String DEVICE_REVOKED = "device_revoked";
+
+    /** The person was removed from the shop and belongs to none now (403). */
+    public static final String REMOVED_FROM_SHOP = "removed_from_shop";
+
+    /** The person now belongs to another shop of the same owner (403, with {@code toShopId}, {@code toShopName}). */
+    public static final String MOVED_SHOP = "moved_shop";
+
     public AuthFailure(int status, String code) {
-        super(code, Response.status(status).type(MediaType.APPLICATION_JSON).entity(Map.of("error", code)).build());
+        this(status, code, Map.of("error", code));
+    }
+
+    private AuthFailure(int status, String code, Map<String, Object> body) {
+        super(code, Response.status(status).type(MediaType.APPLICATION_JSON).entity(body).build());
+    }
+
+    /** 403 {@code device_revoked}, with a message the phone may show. */
+    public static AuthFailure deviceRevoked() {
+        return new AuthFailure(403, DEVICE_REVOKED, Map.of("error", DEVICE_REVOKED,
+                "message", "This phone was removed or blocked by the shop owner."));
+    }
+
+    /** 403 {@code removed_from_shop}, with a message the phone may show. */
+    public static AuthFailure removedFromShop() {
+        return new AuthFailure(403, REMOVED_FROM_SHOP, Map.of("error", REMOVED_FROM_SHOP,
+                "message", "You were removed from this shop by the owner."));
+    }
+
+    /** 403 {@code moved_shop}: the shop the person belongs to now, with a message the phone may show. */
+    public static AuthFailure movedShop(String toShopId, String toShopName) {
+        return new AuthFailure(403, MOVED_SHOP, Map.of("error", MOVED_SHOP,
+                "message", "The owner moved you to another shop.",
+                "toShopId", toShopId, "toShopName", toShopName));
     }
 
     public static AuthFailure invalidCredentials() {
