@@ -88,8 +88,8 @@ public class AuthResource {
 
     @POST
     @Path("/logout")
-    public Response logout(AuthApi.RefreshRequest body) {
-        auth.logout(required(body).refreshToken());
+    public Response logout(AuthApi.LogoutRequest body) {
+        auth.logout(required(body).refreshToken(), Boolean.TRUE.equals(body.unlinkDevice()));
         return Response.noContent().build();
     }
 

@@ -183,8 +183,18 @@ Errors: `400 invalid_body`, `401 invalid_refresh`, `403 removed_from_shop`, `403
 
 ### `POST /v1/auth/logout` (no bearer) → `204`, no body
 
-Request as refresh (`deviceId` is accepted and ignored). An unknown or missing token is still `204`.
-Errors: `400 invalid_body`.
+Request as refresh (`deviceId` is accepted and ignored), plus optional `unlinkDevice` (boolean, default
+`false`). An unknown or missing token is still `204`. Errors: `400 invalid_body`.
+
+`unlinkDevice: true` is for a sign-in the app has just refused (for example `phone_used_by_other`).
+Whoever holds the refresh token may send it; no bearer. Besides ending that sign-in, it takes the
+person off this phone's list: their `device_user` row goes back to their previous sign-in on the phone
+(the latest `created_at` of their tokens from another family), or is deleted if there was none, so
+"Last signed in" names the other person again and an outsider no longer stops the owner blocking or
+removing the phone. It does not change the PIN, `must_change_pin`, the recovery code or the lock (a
+PIN change or recovery stays done), the person's other sign-ins, other users, the phone itself
+(name, last seen, blocked) or its shared-phone settings. An expired or already ended token unlinks nothing.
+Without the field, logout is unchanged and the link stays.
 
 ### `POST /v1/shops` (bearer, owner) → `201`
 

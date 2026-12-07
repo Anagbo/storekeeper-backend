@@ -1,0 +1,12 @@
+{
+  "method": "POST",
+  "path": "/v1/auth/logout",
+  "bearer": null,
+  "request": {
+    "refreshToken": "Hq4mP9wX2kT7vB1nR6yL3sF8dJ0gC5zA2uE7iO4xQ9w",
+    "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
+    "unlinkDevice": true
+  },
+  "status": 204,
+  "response": null
+}

@@ -54,6 +54,17 @@ public final class AuthApi {
         }
     }
 
+    /**
+     * {@code deviceId} is accepted and ignored. {@code unlinkDevice} (default false) also takes the
+     * person off this phone's list of sign-ins, for a sign-in the app refused.
+     */
+    public record LogoutRequest(String refreshToken, String deviceId, Boolean unlinkDevice) {
+        @Override
+        public String toString() {
+            return "LogoutRequest" + HIDDEN;
+        }
+    }
+
     public record NewShop(String shopId, String shopName, String country) {
     }
 

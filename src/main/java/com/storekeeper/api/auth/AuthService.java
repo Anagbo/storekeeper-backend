@@ -357,17 +357,58 @@ public class AuthService {
     /** Ends the sign-in this token belongs to. Unknown tokens are ignored. */
     @Transactional
     public void logout(String refreshToken) {
+        logout(refreshToken, false);
+    }
+
+    /**
+     * Ends the sign-in this token belongs to. With {@code unlinkDevice}, also undoes the token's
+     * link to its phone: {@code device_user.last_login_at} goes back to the person's previous
+     * sign-in there (an earlier token of another family), or the row is deleted if there was none.
+     * Nothing else changes (PIN, recovery code, other families, other users, the phone itself).
+     * Unknown tokens are ignored; an expired or revoked one unlinks nothing.
+     */
+    @Transactional
+    public void logout(String refreshToken, boolean unlinkDevice) {
         if (refreshToken == null || refreshToken.isBlank()) {
             return;
         }
+        Instant now = clock.now();
         try (Connection c = dataSource.getConnection()) {
+            if (unlinkDevice) {
+                // The phone first, as attachDevice and revokeDevice do, so this cannot race a revoke.
+                UUID deviceId = Sql.one(c, "SELECT device_id FROM refresh_token WHERE token_hash = ?",
+                        rs -> Sql.uuid(rs, "device_id"), SecretHash.tokenHash(refreshToken));
+                if (deviceId == null) {
+                    return;
+                }
+                Sql.one(c, "SELECT 1 FROM device WHERE id = ? FOR UPDATE", rs -> 1, deviceId);
+            }
             StoredToken t = findToken(c, refreshToken);
-            if (t != null) {
-                Sql.update(c, "UPDATE refresh_token SET revoked_at = ? WHERE family_id = ? AND revoked_at IS NULL",
-                        clock.now(), t.familyId());
+            if (t == null) {
+                return;
+            }
+            boolean unlink = unlinkDevice && t.revokedAt() == null
+                    && now.isBefore(t.expiresAt()) && now.isBefore(t.absoluteExpiresAt());
+            Sql.update(c, "UPDATE refresh_token SET revoked_at = ? WHERE family_id = ? AND revoked_at IS NULL",
+                    now, t.familyId());
+            if (unlink) {
+                unlinkDevice(c, t);
             }
         } catch (SQLException e) {
             throw new IllegalStateException("logout failed", e);
+        }
+    }
+
+    private static void unlinkDevice(Connection c, StoredToken t) throws SQLException {
+        Instant previous = Sql.one(c, """
+                SELECT max(created_at) AS previous FROM refresh_token
+                WHERE user_id = ? AND device_id = ? AND family_id <> ?""",
+                rs -> Sql.instant(rs, "previous"), t.userId(), t.deviceId(), t.familyId());
+        if (previous == null) {
+            Sql.update(c, "DELETE FROM device_user WHERE device_id = ? AND user_id = ?", t.deviceId(), t.userId());
+        } else {
+            Sql.update(c, "UPDATE device_user SET last_login_at = ? WHERE device_id = ? AND user_id = ?",
+                    previous, t.deviceId(), t.userId());
         }
     }
 
