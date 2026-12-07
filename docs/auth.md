@@ -88,6 +88,7 @@ Codes the client must handle:
 | `owner_only` | 403 | the token says owner but the database no longer does. Treat it like `forbidden` |
 | `not_found` | 404 | reset-pin, staff remove and move: the user is not a salesperson of that shop; revoke: no user of the owner's shops is on that device; shared phone: no salesperson of the shop on that phone, or the person is not on its seller list |
 | `not_in_plan` | 403 | shop add: the owner's plan lacks `manage_shops` (`manage_staff` is never removed by a plan, so staff add and the shared-phone owner endpoints never give it) |
+| `limit_reached` | 403 | staff add (new or again): `max_salespersons` reached; shop add: `max_shops` reached |
 | `not_shared` | 403 | a seller PIN change from a phone that is not switched to shared |
 | `device_in_other_shops` | 409 | remove a phone: someone outside the owner's shops also signed in on it; nothing changed (revoke still works) |
 | `seller_pin_not_set` | 409 | a seller PIN change from the phone before the owner set a first PIN |
@@ -98,6 +99,19 @@ Codes the client must handle:
 | `shop_exists` | 409 | `POST /shops`: the `shopId` already exists |
 | `phone_in_use` | 409 | staff create: the phone already belongs to a user, owner or salesperson (an account is never both), other than a salesperson this owner removed |
 | `too_many_attempts` | 429 | rate limit (per IP or per phone); counted before the fields are checked, so an invalid request counts too |
+
+### Access reasons
+
+`removed_from_shop`, `device_revoked` and `moved_shop` are the only three, each with a `message`
+(`AccessReasons`, `AuthFailure`). They are read from the database on every call, so they repeat.
+
+| Where | Checked in this order |
+|---|---|
+| sync push and pull | `removed_from_shop` (no shop now and an owner removed them), `device_revoked` (phone blocked), `moved_shop` (now a salesperson in another shop of the same owner), else `forbidden` |
+| refresh with a stored token that cannot be used | `removed_from_shop`, `device_revoked`, else `invalid_refresh` |
+| login, change-pin, recover-owner-pin | `device_revoked` for a blocked `deviceId`; `removed_from_shop` after a correct PIN (login, change-pin) |
+
+The phone's own seller endpoints (`/v1/device/sellers...`) give no reason, only `403 forbidden`.
 
 ### Session (response of register-shop, login, change-pin, recover-owner-pin, refresh)
 
@@ -110,11 +124,29 @@ Codes the client must handle:
 | `userId` | string | always | UUID. An owner's is the `userId` sent at register-shop; a salesperson's is made by the server |
 | `name` | string | always | the account's display name: an owner's from register-shop, a salesperson's as the owner typed it |
 | `role` | string | always | `owner` or `salesperson` |
+| `capabilities` | string[] | always | what the person may do now: the role's AND the plan's (below) |
+| `limits` | object | always | the plan's limits that are set, name to integer; `{}` when none |
+| `planId` | string | always | the effective plan of the owner (a salesperson gets their shop owner's) |
 | `shopIds` | string[] | always | sorted |
 | `shops` | object[] | always | the same shops in the same order: `id`, `name`, `role` (strings). The name is the one synced from the phones, else the one given at registration |
 | `deviceId` | string | always | as sent |
 | `recoveryCode` | string | register-shop and recover-owner-pin only | `XXXX-XXXX-XXXX`; show once. Absent (not null) elsewhere |
 | `needsRecoveryCode` | boolean | owner only | `true` when the owner has no usable code. Absent (not null) for a salesperson |
+
+### Capabilities, plans and limits
+
+The full list and the record mapping are in `contract/README.md` "Capabilities and plans" and
+`contract/capabilities.json`. The server decides and enforces; the access token does not carry them.
+
+- **Roles**: an owner has all 22 capabilities; a salesperson has `sell`, `take_debt_payment`,
+  `view_today`, `view_owed`, `manage_customers`, `view_items`, `receive_stock`.
+- **Plans** are rows of the `plans` table, one per owner account (`app_user.plan_id`): `pilot`
+  (everything, no limits; the default), `free` (no `view_reports`, `view_profit`, `set_costs`) and
+  `paid` (same as pilot for now). Once `app_user.plan_ends_at` has passed the plan is `free`.
+  `sell`, `take_debt_payment` and `manage_staff` are never removed by a plan.
+- **Limits**: `free` has `max_salespersons` 1 and `max_shops` 1, counted across all the owner's
+  shops. `history_days`, `max_items` and `max_customers` are reserved names, not enforced.
+- A plan change counts on the server at once and reaches the phone at its next sign-in or refresh.
 
 ### `POST /v1/auth/register-shop` (no bearer) → `201` Session with `recoveryCode`
 
@@ -206,7 +238,7 @@ Without the field, logout is unchanged and the link stays.
 
 Response `{"shopId", "accessToken", "accessExpiresAt", "shopIds", "shops"}` (types as in Session). The access token
 already covers the new shop; the refresh token does not change. If the answer is lost, a retry gets
-`409 shop_exists` and the shop is in the next refresh. Errors: `401 unauthorized` (also when the sign-in on this device has ended), `403 forbidden` (salesperson token), `400 invalid_shopId|invalid_shopName|invalid_country|invalid_body`, `403 owner_only`, `403 device_revoked`, `409 shop_exists`.
+`409 shop_exists` and the shop is in the next refresh. Errors: `401 unauthorized` (also when the sign-in on this device has ended), `403 forbidden` (salesperson token), `400 invalid_shopId|invalid_shopName|invalid_country|invalid_body`, `403 owner_only`, `403 device_revoked`, `403 not_in_plan`, `403 limit_reached`, `409 shop_exists`.
 
 ### `POST /v1/shops/{shopId}/staff` (bearer, owner of that shop) → `201`
 
@@ -216,7 +248,7 @@ already covers the new shop; the refresh token does not change. If the answer is
 | `phone` | string | yes | |
 | `tempPin` | string | yes | 6 digits; must be changed at first sign-in |
 
-Response `{"userId": string}`. Errors: `401 unauthorized`, `400 invalid_shopId` (path), `403 forbidden` (salesperson token, or `shopId` not in the token), `400 invalid_name|invalid_phone|invalid_tempPin|invalid_body`, `403 owner_only`, `409 phone_in_use`.
+Response `{"userId": string}`. Errors: `401 unauthorized`, `400 invalid_shopId` (path), `403 forbidden` (salesperson token, or `shopId` not in the token), `400 invalid_name|invalid_phone|invalid_tempPin|invalid_body`, `403 owner_only`, `403 limit_reached`, `409 phone_in_use`.
 
 A phone that has an account is `409 phone_in_use`, except a salesperson who belongs to no shop now and
 was removed from a shop of this owner. They are added to `shopId` again with the same `userId`, the
