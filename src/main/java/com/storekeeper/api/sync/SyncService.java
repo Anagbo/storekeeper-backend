@@ -443,7 +443,8 @@ public class SyncService {
             try (ResultSet rs = ps.executeQuery()) {
                 if (rs.next()) {
                     if (!t.shopId().equals(rs.getObject(1)) || !t.kind().equals(rs.getString(2))) {
-                        LOG.warnf("rejected thing %s for shop %s: id exists in another shop or kind", t.id(), t.shopId());
+                        // The same words as for an event: the log never says where else the id is used.
+                        LOG.warnf("rejected thing %s for shop %s: id exists with different content", t.id(), t.shopId());
                         return PushRecords.CONFLICT;
                     }
                     current = load(rs.getString(3), rs.getString(4), rs.getObject(5, OffsetDateTime.class));
