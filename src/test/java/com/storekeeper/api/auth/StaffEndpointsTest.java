@@ -154,6 +154,49 @@ class StaffEndpointsTest {
         client.refresh(ownerRefresh).statusCode(200);
     }
 
+    /** A second salesperson of the shop who signs in on {@code device}: their user id and refresh token. */
+    private String[] colleagueOn(StaffFixture s, UUID device) {
+        String phone = AuthClient.newPhone();
+        String userId = given().auth().oauth2(s.owner.access()).contentType(ContentType.JSON)
+                .body(Map.of("name", "Yaw", "phone", phone, "tempPin", StaffFixture.TEMP_PIN))
+                .post(staffPath(s.owner.shopId)).then().statusCode(201).extract().path("userId");
+        String refresh = client.changePin(phone, StaffFixture.TEMP_PIN, StaffFixture.NEW_PIN, device)
+                .statusCode(200).extract().path("refreshToken");
+        return new String[] {userId, refresh};
+    }
+
+    private static String devicesOf(String userId) {
+        return "find { it.userId == '%s' }.devices.id".formatted(userId);
+    }
+
+    @Test
+    void aPhoneSharedInTheShopIsListedUnderEachPersonWhoUsesIt() {
+        StaffFixture s = StaffFixture.create(client);
+        String yaw = colleagueOn(s, s.deviceId)[0];
+        list(s.owner.access(), s.owner.shopId).statusCode(200)
+                .body(devicesOf(s.userId), contains(s.deviceId.toString()))
+                .body(devicesOf(yaw), contains(s.deviceId.toString()))
+                // The owner never signed in on it: only their own phone is under them.
+                .body(devicesOf((String) s.owner.session.get("userId")), contains(s.owner.deviceId.toString()));
+    }
+
+    @Test
+    void removingASalespersonOnlyUnlinksThemFromAPhoneAColleagueStillUses() {
+        StaffFixture s = StaffFixture.create(client);
+        String[] yaw = colleagueOn(s, s.deviceId);
+        remove(s.owner.access(), s.owner.shopId, s.userId).statusCode(204);
+
+        client.refresh(s.refresh).statusCode(403).body("error", equalTo("removed_from_shop"));
+        pull(s.access, s.owner.shopId).statusCode(403).body("error", equalTo("removed_from_shop"));
+        // The phone is not blocked: the colleague carries on and the removed person is off it.
+        client.refresh(yaw[1]).statusCode(200);
+        client.login(s.owner.phone, AuthClient.PIN, UUID.randomUUID()).statusCode(200);
+        String d = "find { it.id == '%s' }".formatted(s.deviceId);
+        given().auth().oauth2(s.owner.access()).get("/v1/devices").then().statusCode(200)
+                .body(d + ".revokedAt", nullValue())
+                .body(d + ".users.userId", contains(yaw[0]));
+    }
+
     @Test
     void movingASalespersonSwitchesTheirShop() {
         StaffFixture s = StaffFixture.create(client);
