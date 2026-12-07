@@ -91,7 +91,22 @@ class AuthContractTest {
     void logout() {
         AuthClient.Owner o = client.newOwner();
         ObjectNode f = load("logout.json");
-        ObjectNode req = request(f, AuthApi.RefreshRequest.class);
+        ObjectNode req = request(f, AuthApi.LogoutRequest.class);
+        req.put("refreshToken", o.refresh());
+        req.put("deviceId", o.deviceId.toString());
+        check(f, call(f, null, req, Map.of()));
+        // An app that sends no unlinkDevice still gets the same answer.
+        String again = client.login(o.phone, AuthClient.PIN, o.deviceId).statusCode(200).extract().path("refreshToken");
+        req.put("refreshToken", again);
+        req.remove("unlinkDevice");
+        check(f, call(f, null, req, Map.of()));
+    }
+
+    @Test
+    void logoutAndUnlink() {
+        AuthClient.Owner o = client.newOwner();
+        ObjectNode f = load("logout-unlink.json");
+        ObjectNode req = request(f, AuthApi.LogoutRequest.class);
         req.put("refreshToken", o.refresh());
         req.put("deviceId", o.deviceId.toString());
         check(f, call(f, null, req, Map.of()));
