@@ -284,7 +284,9 @@ Errors: `401 unauthorized`, `400 invalid_shopId|invalid_userId` (path), `400 inv
 
 ### `GET /v1/devices` (bearer, owner) → `200` array
 
-No request body. Each item (every field always present; `null` where shown):
+Phones not seen for 30 days are left out, except the caller's own and one with a live sign-in of the
+owner's shops' users; `?includeOld=true` lists them too (`contract/README.md`, "Phones not seen for
+30 days"). No request body. Each item (every field always present; `null` where shown):
 
 | Field | Type | Notes |
 |---|---|---|

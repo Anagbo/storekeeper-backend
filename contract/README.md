@@ -60,6 +60,9 @@ All `403`. The server reads the database at every call, so the phone hears the r
 - What the phone does: `removed_from_shop` and `device_revoked` sign out and show the message; `moved_shop` refreshes (or signs in again) and switches to `toShopId`.
 - The plan refusals `not_in_plan` and `limit_reached` are unchanged (`{"error": "<code>"}` only).
 
+## Phones not seen for 30 days
+`GET /v1/devices` (`auth/devices.json`) leaves out a phone whose `lastSeenAt` is more than 30 days old, blocked ones included. Always listed, however old: the phone making the call, and a phone where someone of the owner's shops still has a live sign-in (a refresh token neither revoked nor expired). The optional query `includeOld` (default `false`) set to `true` lists the old ones too; a removed phone (below) stays off either way. Items have the same shape. Nothing is deleted, and revoke and remove work by id on a phone that is not listed.
+
 ## Removing a phone
 `POST /v1/devices/{id}/remove`, no body → `204` (`auth/device-remove.json`). Owner only (a salesperson gets `403 {"error": "owner_only"}`), capability `manage_staff`, never refused by a plan. Revoke (`POST /v1/devices/{id}/revoke`) only blocks a phone; remove also takes it off the owner's lists for good:
 - The sessions of the owner's shops' users on that phone end at once (refresh `403 device_revoked`; an access token still unexpired gets `403 device_revoked` from sync and `403` from the phone's seller list).

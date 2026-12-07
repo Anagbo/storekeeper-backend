@@ -37,6 +37,8 @@ public class AuthService {
     private static final int MAX_TEXT = 100;
     static final int MAX_FAILED = 5;
     static final Duration LOCK = Duration.ofMinutes(15);
+    /** A phone not seen for longer than this is left out of the owner's device list. */
+    static final Duration OLD_DEVICE = Duration.ofDays(30);
 
     /** How long a refresh token family lives: idle (sliding) and absolute. */
     public record Lifetime(Duration idle, Duration absolute) {
@@ -720,9 +722,14 @@ public class AuthService {
      * Each lists only those users, never users of other shops who share the device, and names the
      * one of them who signed in last as {@code signedInUserId}. A phone the owner removed
      * ({@link #removeDevice}) is left out for good; a blocked one shows with {@code revokedAt}.
+     *
+     * <p>Unless {@code includeOld}, a phone not seen for {@link #OLD_DEVICE} is left out too, except
+     * the caller's own and one where a user of the owner's shops still has a live sign-in. Only the
+     * list changes: nothing is deleted, and revoke and remove still work on a phone that is not shown.
      */
     @Transactional
-    public List<AuthApi.Device> devices(UUID ownerId) {
+    public List<AuthApi.Device> devices(UUID ownerId, UUID callerDeviceId, boolean includeOld) {
+        Instant now = clock.now();
         try (Connection c = dataSource.getConnection()) {
             if (!hasRole(c, ownerId, Role.OWNER)) {
                 throw new AuthFailure(403, "owner_only");
@@ -748,6 +755,12 @@ public class AuthService {
                     WHERE du.user_id IN (""" + OWNERS_SHOP_USERS + """
                     )
                       AND d.revoked_reason IS DISTINCT FROM 'owner_removed'
+                      AND (? OR d.id = ? OR d.last_seen_at IS NULL OR d.last_seen_at >= ?
+                           OR EXISTS (SELECT 1 FROM refresh_token rt
+                                      WHERE rt.device_id = d.id AND rt.revoked_at IS NULL AND rt.rotated_at IS NULL
+                                        AND rt.expires_at > ? AND rt.absolute_expires_at > ?
+                                        AND rt.user_id IN (""" + OWNERS_SHOP_USERS + """
+                      )))
                     ORDER BY d.registered_at, d.id, du.last_login_at DESC, du.user_id""",
                     rs -> new Row(new AuthApi.Device(rs.getString("id"), rs.getString("name"),
                             Sql.instant(rs, "registered_at").toEpochMilli(), ms(Sql.instant(rs, "last_seen_at")),
@@ -756,7 +769,8 @@ public class AuthService {
                             rs.getString("user_id"), new ArrayList<>()),
                             new AuthApi.DeviceUser(rs.getString("user_id"), rs.getString("user_name"),
                                     rs.getString("role"), Sql.instant(rs, "last_login_at").toEpochMilli())),
-                    ownerId, ownerId, ownerId);
+                    ownerId, ownerId, ownerId,
+                    includeOld, callerDeviceId, now.minus(OLD_DEVICE), now, now, ownerId);
             List<AuthApi.Device> out = new ArrayList<>();
             for (Row r : rows) {
                 if (out.isEmpty() || !out.get(out.size() - 1).id().equals(r.device().id())) {

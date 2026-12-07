@@ -10,6 +10,7 @@ import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import java.util.List;
@@ -150,8 +151,9 @@ public class OwnerResource {
 
     @GET
     @Path("/devices")
-    public List<AuthApi.Device> devices() {
-        return auth.devices(callers.requireOwner().userId());
+    public List<AuthApi.Device> devices(@QueryParam("includeOld") boolean includeOld) {
+        Caller owner = callers.requireOwner();
+        return auth.devices(owner.userId(), owner.deviceId(), includeOld);
     }
 
     @POST
