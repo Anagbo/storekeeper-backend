@@ -4,6 +4,9 @@ import static io.restassured.RestAssured.given;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.storekeeper.api.access.TestTokens;
 import io.quarkus.test.junit.QuarkusTest;
 import io.restassured.http.ContentType;
@@ -73,6 +76,24 @@ class PullLatestSeqTest {
         JsonPath stale = pull(5000, 500);
         assertEquals(0, stale.getLong("latestSeq"));
         assertEquals(5000, stale.getLong("cursor"));
+    }
+
+    /** contract/batches/pull-latest-seq.json; only the stale case's latestSeq depends on the database. */
+    @Test
+    void pullAnswersMatchTheContractFixture() throws Exception {
+        ObjectNode fixture = Fixtures.load("batches/pull-latest-seq.json");
+        assertEquals(fixture.at("/emptyShop/response"), answer(fixture.at("/emptyShop/since").asLong()));
+
+        long highest = push(event(1) + "," + event(2), "");
+        ObjectNode stale = (ObjectNode) fixture.at("/stale/response");
+        stale.put("latestSeq", Math.toIntExact(highest)); // an int node, as the parsed answer has
+        assertEquals(stale, answer(fixture.at("/stale/since").asLong()));
+    }
+
+    /** The whole pull answer as JSON. */
+    JsonNode answer(long since) throws Exception {
+        return new ObjectMapper().readTree(given().auth().oauth2(token).queryParam("shopId", shop.toString())
+                .queryParam("since", since).get("/v1/sync/pull").then().statusCode(200).extract().asString());
     }
 
     @Test

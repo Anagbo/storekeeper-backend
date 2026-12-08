@@ -1,0 +1,23 @@
+{
+  "description": "latestSeq on the pull answer is the shop's highest stored seq, 0 when the shop has no records. stale: the phone kept since=5000 from before a server reset and the shop's highest seq is now 2, so latestSeq < since and the phone pulls again from 0. emptyShop: a first pull of a shop with no records.",
+  "stale": {
+    "since": 5000,
+    "response": {
+      "events": [],
+      "things": [],
+      "cursor": 5000,
+      "hasMore": false,
+      "latestSeq": 2
+    }
+  },
+  "emptyShop": {
+    "since": 0,
+    "response": {
+      "events": [],
+      "things": [],
+      "cursor": 0,
+      "hasMore": false,
+      "latestSeq": 0
+    }
+  }
+}
