@@ -67,6 +67,7 @@ public class SyncResource {
         uuid(batch, "batchId");
         JsonNode events = array(batch, "events");
         JsonNode things = array(batch, "things");
+        boolean restore = restore(batch);
         Caller caller = caller(shopId);
         if (events.size() + things.size() > MAX_RECORDS) {
             return tooLarge();
@@ -74,13 +75,25 @@ public class SyncResource {
         Instant now = Instant.now();
         List<Checked<Event>> checkedEvents = new ArrayList<>();
         for (JsonNode e : events) {
-            checkedEvents.add(PushRecords.event(e, shopId, caller, now));
+            checkedEvents.add(PushRecords.event(e, shopId, caller, now, restore));
         }
         List<Checked<Thing>> checkedThings = new ArrayList<>();
         for (JsonNode t : things) {
-            checkedThings.add(PushRecords.thing(t, shopId, caller, now));
+            checkedThings.add(PushRecords.thing(t, shopId, caller, now, restore));
         }
-        return Response.ok(sync.push(caller, shopId, checkedEvents, checkedThings)).build();
+        return Response.ok(sync.push(caller, shopId, checkedEvents, checkedThings, restore)).build();
+    }
+
+    /** The batch's {@code restore} flag: absent or null is false; anything but a JSON boolean is 400. */
+    private static boolean restore(JsonNode batch) {
+        JsonNode v = batch.get("restore");
+        if (v == null || v.isNull()) {
+            return false;
+        }
+        if (!v.isBoolean()) {
+            throw new BadRequestException("restore must be true or false");
+        }
+        return v.asBoolean();
     }
 
     /** Records of one shop after {@code since}, in seq order. One cursor per shop. */

@@ -8,7 +8,9 @@ import com.storekeeper.api.access.Caller;
 import com.storekeeper.api.access.Capability;
 import com.storekeeper.api.access.Plan;
 import com.storekeeper.api.access.Plans;
+import com.storekeeper.api.auth.AuthAudit;
 import com.storekeeper.api.auth.AuthClock;
+import com.storekeeper.api.auth.AuthFailure;
 import com.storekeeper.api.auth.SharedPhones;
 import com.storekeeper.api.sync.PushRecords.Checked;
 import com.storekeeper.api.sync.PushRecords.Event;
@@ -184,32 +186,53 @@ public class SyncService {
         }
     }
 
+    /**
+     * With {@code restore} (the owner's restore push after a server wipe) the caller must be the
+     * shop's owner, else 403 {@code owner_only} and nothing is stored. The records were checked
+     * with any well-formed {@code actorId} ({@link PushRecords}); here the {@code soldBy} seller
+     * list and the plan are not checked, because the records were made legitimately before the
+     * wipe. Everything else, the id-conflict rule included, is as for a normal push, and one
+     * {@code auth_audit} row with the counts is written in the same transaction.
+     */
     @Transactional
-    public PushResult push(Caller caller, UUID shopId, List<Checked<Event>> events, List<Checked<Thing>> things) {
+    public PushResult push(Caller caller, UUID shopId, List<Checked<Event>> events, List<Checked<Thing>> things,
+            boolean restore) {
         List<String> accepted = new ArrayList<>();
         List<Rejection> rejected = new ArrayList<>();
         try (Connection c = dataSource.getConnection()) {
             lockShop(c, shopId);
             requireRegisteredShop(c, shopId);
             SyncAccess.require(c, caller, shopId);
+            if (restore && !caller.isOwner()) {
+                throw new AuthFailure(403, RolePermissions.OWNER_ONLY);
+            }
             // The role was checked with each record (owner_only); the plan of the shop's owner comes after.
             Plan plan = Plans.forShop(c, shopId);
             Sellers sellers = new Sellers(c, caller, shopId);
             for (Checked<Event> e : events) {
                 String reason = !e.ok() ? e.reason() : rejectPushedRecords ? DEV_FORCED_REJECTION
-                        : sellers.refuses(e.record()) && !identical(c, e.record()) ? PushRecords.INVALID_SOLD_BY
-                        : outsidePlan(c, plan, e.record()) ? Plan.NOT_IN_PLAN
+                        : !restore && sellers.refuses(e.record()) && !identical(c, e.record())
+                                ? PushRecords.INVALID_SOLD_BY
+                        : !restore && outsidePlan(c, plan, e.record()) ? Plan.NOT_IN_PLAN
                         : applyEvent(c, e.record());
                 record(e.id(), reason, accepted, rejected);
             }
             for (Checked<Thing> t : things) {
                 String reason = !t.ok() ? t.reason() : rejectPushedRecords ? DEV_FORCED_REJECTION
-                        : outsidePlan(c, plan, t.record()) ? Plan.NOT_IN_PLAN
+                        : !restore && outsidePlan(c, plan, t.record()) ? Plan.NOT_IN_PLAN
                         : applyThing(c, t.record());
                 record(t.id(), reason, accepted, rejected);
             }
             PushResult result = new PushResult(accepted, rejected, cursor(c, shopId));
-            SyncAccess.seen(c, caller, clock.now());
+            Instant now = clock.now();
+            if (restore) {
+                AuthAudit.restorePush(c, shopId, caller.userId(), caller.deviceId(), now,
+                        events.size() + things.size(), accepted.size(), rejected.size());
+                LOG.infof("owner %s restore push for shop %s from device %s: %d received, %d accepted, %d refused",
+                        caller.userId(), shopId, caller.deviceId(), events.size() + things.size(), accepted.size(),
+                        rejected.size());
+            }
+            SyncAccess.seen(c, caller, now);
             return result;
         } catch (SQLException e) {
             throw new IllegalStateException("push failed", e);

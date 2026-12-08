@@ -6,16 +6,29 @@ import java.time.Instant;
 import java.util.UUID;
 
 /**
- * Rows of {@code auth_audit} (V16), written on the caller's connection so they commit or roll
- * back with the change they record. Only ids, an event type and a time: never a PIN, a recovery
- * code or a token.
+ * Rows of {@code auth_audit} (V16, counts V17), written on the caller's connection so they commit
+ * or roll back with the change they record. Only ids, an event type, a time and counts: never a
+ * PIN, a recovery code, a token or a record's contents.
  */
-final class AuthAudit {
+public final class AuthAudit {
 
     /** A signed-in owner made a new recovery code. */
     static final String OWNER_NEW_RECOVERY_CODE = "OWNER_NEW_RECOVERY_CODE";
 
+    /** The owner of a shop pushed their phone's records back with {@code restore: true}. */
+    public static final String OWNER_RESTORE_PUSH = "OWNER_RESTORE_PUSH";
+
     private AuthAudit() {
+    }
+
+    /** One {@link #OWNER_RESTORE_PUSH} row with how many records came, were accepted and were refused. */
+    public static void restorePush(Connection c, UUID shopId, UUID userId, UUID deviceId, Instant at,
+            int received, int accepted, int refused) throws SQLException {
+        Sql.update(c, """
+                INSERT INTO auth_audit (id, shop_id, user_id, device_id, event_type, at,
+                                        received_count, accepted_count, refused_count)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""", UUID.randomUUID(), shopId, userId, deviceId,
+                OWNER_RESTORE_PUSH, at, received, accepted, refused);
     }
 
     /** Writes one row; {@code shopId} and {@code deviceId} may be null. */

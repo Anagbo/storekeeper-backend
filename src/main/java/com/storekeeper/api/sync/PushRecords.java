@@ -83,12 +83,20 @@ public final class PushRecords {
     }
 
     public static Checked<Event> event(JsonNode n, UUID batchShop, Caller caller, Instant now) {
+        return event(n, batchShop, caller, now, false);
+    }
+
+    /**
+     * With {@code restore} (the owner's restore push, checked by the caller) the {@code actorId}
+     * may be any well-formed id and is kept as sent; every other check is the same.
+     */
+    public static Checked<Event> event(JsonNode n, UUID batchShop, Caller caller, Instant now, boolean restore) {
         String rawId = n.path("id").asText(null);
         try {
             UUID id = uuid(n, "id");
             UUID shopId = shop(n, batchShop, caller);
             UUID deviceId = uuid(n, "deviceId");
-            UUID actorId = actor(n, caller);
+            UUID actorId = actor(n, caller, restore);
             String type = text(n, "type");
             if (!SyncTypes.isEventType(type)) {
                 throw new Rejected(UNKNOWN_TYPE);
@@ -120,13 +128,18 @@ public final class PushRecords {
     }
 
     public static Checked<Thing> thing(JsonNode n, UUID batchShop, Caller caller, Instant now) {
+        return thing(n, batchShop, caller, now, false);
+    }
+
+    /** As {@link #event(JsonNode, UUID, Caller, Instant, boolean)}: a restore takes any well-formed {@code actorId}. */
+    public static Checked<Thing> thing(JsonNode n, UUID batchShop, Caller caller, Instant now, boolean restore) {
         String rawId = n.path("id").asText(null);
         try {
             UUID id = uuid(n, "id");
             UUID shopId = shop(n, batchShop, caller);
             String deviceId = uuid(n, "deviceId").toString();
             if (n.hasNonNull("actorId")) { // a thing change need not name who made it
-                actor(n, caller);
+                actor(n, caller, restore);
             }
             String kind = text(n, "kind");
             if (!SyncTypes.isThingKind(kind)) {
@@ -293,10 +306,10 @@ public final class PushRecords {
         return shopId;
     }
 
-    /** The record's {@code actorId}, which must be the signed-in user. */
-    private static UUID actor(JsonNode n, Caller caller) {
+    /** The record's {@code actorId}, which must be the signed-in user (in a restore, any well-formed id). */
+    private static UUID actor(JsonNode n, Caller caller, boolean restore) {
         UUID actorId = uuid(n, "actorId");
-        if (!actorId.equals(caller.userId())) {
+        if (!restore && !actorId.equals(caller.userId())) {
             throw new Rejected(INVALID_ACTOR);
         }
         return actorId;
