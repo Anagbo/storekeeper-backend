@@ -240,9 +240,11 @@ public class AuthService {
     /**
      * A signed-in owner replaces their recovery code, proving it with the current PIN
      * (same lockout as sign-in). The old code stops working; the new one is returned once.
+     * An {@code auth_audit} row is written in the same transaction; {@code deviceId} (from the
+     * access token) may be null.
      */
     @Transactional(dontRollbackOn = AuthFailure.class)
-    public AuthApi.RecoveryCode newRecoveryCode(UUID ownerId, AuthApi.NewRecoveryCode r) {
+    public AuthApi.RecoveryCode newRecoveryCode(UUID ownerId, UUID deviceId, AuthApi.NewRecoveryCode r) {
         String pin = pin(r.pin(), "pin");
         Instant now = clock.now();
         try (Connection c = dataSource.getConnection()) {
@@ -260,6 +262,8 @@ public class AuthService {
             int replaced = Sql.update(c, "UPDATE recovery_code SET used_at = ? WHERE user_id = ? AND used_at IS NULL",
                     now, user.id());
             String code = newRecoveryCode(c, user.id(), now);
+            AuthAudit.record(c, AuthAudit.OWNER_NEW_RECOVERY_CODE, AuthAudit.firstOwnedShop(c, user.id()),
+                    user.id(), deviceId, now);
             LOG.infof("owner %s made a new recovery code (%s)", user.id(),
                     replaced == 0 ? "had none" : "old code invalidated");
             return new AuthApi.RecoveryCode(code);

@@ -72,7 +72,7 @@ public class AuthResource {
         Caller owner = callers.requireOwner();
         AuthApi.NewRecoveryCode r = required(body);
         limits.attempt(ip(), auth.phoneOf(owner.userId()));
-        return auth.newRecoveryCode(owner.userId(), r);
+        return auth.newRecoveryCode(owner.userId(), owner.deviceId(), r);
     }
 
     private String ip() {
