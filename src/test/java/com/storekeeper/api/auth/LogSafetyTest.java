@@ -126,7 +126,7 @@ class LogSafetyTest {
         given().auth().oauth2((String) staff.get("accessToken")).get("/v1/devices").then().statusCode(403);
         secrets.addAll(List.of(tampered, parts[2], (String) staff.get("accessToken")));
 
-        assertTrue(lines.stream().anyMatch(l -> l.contains("refresh grace used")), "expected the grace warning");
+        assertTrue(lines.stream().anyMatch(l -> l.contains(AuthService.REFRESH_GRACE_USED)), "expected the grace warning");
         assertTrue(lines.stream().anyMatch(l -> l.contains("made a new recovery code")),
                 "expected the new-code line in the log");
         assertTrue(lines.stream().anyMatch(l -> l.contains("reused")), "expected the reuse warning in the log");

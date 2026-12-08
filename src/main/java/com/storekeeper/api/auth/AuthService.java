@@ -6,6 +6,7 @@ import com.storekeeper.api.access.Plans;
 import com.storekeeper.api.access.Role;
 import com.storekeeper.api.auth.AuthApi.Session;
 import io.agroal.api.AgroalDataSource;
+import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
@@ -72,6 +73,12 @@ public class AuthService {
 
     @Inject
     AccessTokens accessTokens;
+
+    @Inject
+    MeterRegistry metrics;
+
+    /** The fixed log message and counter name for each use of the refresh grace window. */
+    public static final String REFRESH_GRACE_USED = "refresh_grace_used";
 
     /** How long after a rotation the same device may present the old token again (weak networks). */
     @ConfigProperty(name = "auth.refresh.grace", defaultValue = "PT120S")
@@ -312,9 +319,11 @@ public class AuthService {
                     UUID next = UUID.randomUUID();
                     Sql.update(c, "UPDATE refresh_token SET replaced_by = ? WHERE id = ?", next, t.id());
                     Sql.update(c, "UPDATE device SET last_seen_at = ? WHERE id = ?", now, t.deviceId());
-                    LOG.warnf("refresh grace used for user %s on device %s: family %s kept, %ss after rotation",
-                            t.userId(), t.deviceId(), t.familyId(),
+                    // One countable line per use, with a fixed name; never a token.
+                    LOG.warnf("%s shop=%s device=%s user=%s family=%s after=%ss", REFRESH_GRACE_USED,
+                            String.join(",", access.shopIdTexts()), t.deviceId(), t.userId(), t.familyId(),
                             Duration.between(t.rotatedAt(), now).toSeconds());
+                    metrics.counter(REFRESH_GRACE_USED).increment();
                     return issue(c, next, t.userId(), access, t.deviceId(), t.familyId(), t.absoluteExpiresAt(),
                             now, null);
                 }
