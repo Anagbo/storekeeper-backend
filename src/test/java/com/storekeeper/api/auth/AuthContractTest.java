@@ -537,6 +537,17 @@ class AuthContractTest {
     }
 
     @Test
+    void ownerOnlyForASalespersonRestorePush() {
+        StaffFixture s = StaffFixture.create(client);
+        ObjectNode f = load("errors/owner_only.json");
+        ObjectNode req = (ObjectNode) f.get("request").deepCopy();
+        req.put("shopId", s.owner.shopId.toString());
+        req.put("deviceId", UUID.randomUUID().toString());
+        req.put("batchId", UUID.randomUUID().toString());
+        check(f, call(f, s.access, req, Map.of()));
+    }
+
+    @Test
     void forbiddenForAShopNotInTheToken() {
         AuthClient.Owner o = client.newOwner();
         ObjectNode f = load("errors/forbidden.json");

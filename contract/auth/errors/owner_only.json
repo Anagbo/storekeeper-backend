@@ -1,0 +1,17 @@
+{
+  "method": "POST",
+  "path": "/v1/sync/push",
+  "bearer": "salesperson",
+  "request": {
+    "deviceId": "0193a8c0-0000-7000-8000-0000000000d2",
+    "batchId": "0193a8c0-0000-7000-8000-0000000000b8",
+    "shopId": "0193a8c0-0000-7000-8000-0000000000a1",
+    "restore": true,
+    "events": [],
+    "things": []
+  },
+  "status": 403,
+  "response": {
+    "error": "owner_only"
+  }
+}

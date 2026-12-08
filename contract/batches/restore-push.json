@@ -1,0 +1,70 @@
+{
+  "description": "After a server wipe the owner (c1) re-registers the shop and pushes everything the phone holds with restore: true. Records keep their original actorId (c2, a salesperson, and c5, one who has left), soldBy c6 is on no seller list, and the stock arrival and product carry costs on a plan without set_costs. All are accepted and come back on pull unchanged. The same batch without restore is refused record by record: invalid_actor for c2 and c5.",
+  "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
+  "batchId": "0193a8c0-0000-7000-8000-0000000000b7",
+  "shopId": "0193a8c0-0000-7000-8000-0000000000a1",
+  "restore": true,
+  "events": [
+    {
+      "id": "0193a8c0-0000-7000-8000-000000000701",
+      "shopId": "0193a8c0-0000-7000-8000-0000000000a1",
+      "deviceId": "0193a8c0-0000-7000-8000-0000000000d2",
+      "actorId": "0193a8c0-0000-7000-8000-0000000000c2",
+      "soldBy": "0193a8c0-0000-7000-8000-0000000000c6",
+      "type": "transaction",
+      "v": 1,
+      "createdAt": 1796025600120,
+      "reversalOf": null,
+      "payload": {
+        "type": "sale",
+        "amountPesewas": 1200,
+        "total_amount": 1200,
+        "payment_method": "cash",
+        "cashReceivedPesewas": 1200,
+        "momoReceivedPesewas": 0,
+        "customer_name": "",
+        "customer_phone": "",
+        "items_json": "[{\"productId\":\"0193a8c0-0000-7000-8000-000000000703\",\"name\":\"Milo 400g\",\"quantityMilli\":1000,\"unit\":\"piece\",\"unitPricePesewas\":1200,\"total_amount\":1200,\"cost_at_sale_pesewas\":900}]",
+        "note": ""
+      }
+    },
+    {
+      "id": "0193a8c0-0000-7000-8000-000000000702",
+      "shopId": "0193a8c0-0000-7000-8000-0000000000a1",
+      "deviceId": "0193a8c0-0000-7000-8000-0000000000d3",
+      "actorId": "0193a8c0-0000-7000-8000-0000000000c5",
+      "type": "stockEvent",
+      "v": 1,
+      "createdAt": 1796023800000,
+      "reversalOf": null,
+      "payload": {
+        "kind": "in",
+        "productId": "0193a8c0-0000-7000-8000-000000000703",
+        "signedQuantityMilli": 5000,
+        "unitCostPesewas": 900,
+        "supplierId": null,
+        "note": ""
+      }
+    }
+  ],
+  "things": [
+    {
+      "id": "0193a8c0-0000-7000-8000-000000000703",
+      "shopId": "0193a8c0-0000-7000-8000-0000000000a1",
+      "kind": "product",
+      "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
+      "actorId": "0193a8c0-0000-7000-8000-0000000000c5",
+      "at": 1796022000000,
+      "changes": {
+        "name": "Milo 400g",
+        "defaultPricePesewas": 1200,
+        "cost_price_pesewas": 900,
+        "unit": "piece",
+        "trackStock": true,
+        "lowStockAtMilli": 2000,
+        "createdAt": 1796022000000,
+        "deletedAt": null
+      }
+    }
+  ]
+}
