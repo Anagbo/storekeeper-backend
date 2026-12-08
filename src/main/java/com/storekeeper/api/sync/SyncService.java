@@ -73,13 +73,16 @@ public class SyncService {
             long updatedAt, Long deletedAt, long seq) {
     }
 
-    public record PullResult(List<PulledEvent> events, List<PulledThing> things, long cursor, boolean hasMore) {
+    /** {@code latestSeq} is the highest seq stored for the shop (0 when none), whatever the page holds. */
+    public record PullResult(List<PulledEvent> events, List<PulledThing> things, long cursor, boolean hasMore,
+            long latestSeq) {
     }
 
     /**
      * Records of one shop with {@code seq > since}, in seq order, tombstones included.
      * One statement, so events and things come from one snapshot and the cursor
-     * never passes a record that was not returned.
+     * never passes a record that was not returned. {@code latestSeq} is read after it,
+     * so it is never below a seq on the page.
      */
     @Transactional
     public PullResult pull(Caller caller, UUID shopId, long since, int limit) {
@@ -89,6 +92,7 @@ public class SyncService {
         long cursor = since;
         int rows = 0;
         boolean hasMore = false;
+        long latestSeq;
         try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement("""
                 SELECT * FROM (
                   (SELECT 'e' AS rec, seq, id, shop_id, device_id, actor_id, sold_by, type AS name, v,
@@ -141,11 +145,12 @@ public class SyncService {
                     }
                 }
             }
+            latestSeq = cursor(c, shopId);
             SyncAccess.seen(c, caller, clock.now());
         } catch (SQLException | JsonProcessingException e) {
             throw new IllegalStateException("pull failed", e);
         }
-        return new PullResult(events, things, cursor, hasMore);
+        return new PullResult(events, things, cursor, hasMore, latestSeq);
     }
 
     /** A timestamptz column as epoch ms (the wire format), or null. */
