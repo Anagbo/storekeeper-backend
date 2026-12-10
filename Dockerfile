@@ -1,11 +1,7 @@
 # storekeeper-api: multi-stage build, JVM mode (fast-jar).
 #
 # Build:  docker build -t storekeeper-api .
-# Run:    docker run --rm -p 8080:8080 \
-#           -e QUARKUS_DATASOURCE_JDBC_URL=jdbc:postgresql://<host>:5432/<db> \
-#           -e QUARKUS_DATASOURCE_USERNAME=<user> \
-#           -e QUARKUS_DATASOURCE_PASSWORD=<password> \
-#           storekeeper-api
+# Runtime settings and secret mounts: docs/deploy/env.md.
 #
 # The app listens on $PORT if set (application.properties: quarkus.http.port=${PORT:8080}).
 # Tests are not run here (they need Docker for PostgreSQL); CI runs them before building the image.
@@ -22,21 +18,22 @@ RUN chmod +x mvnw && ./mvnw -B -ntp dependency:go-offline
 COPY --chown=185 src/ src/
 RUN ./mvnw -B -ntp package -DskipTests
 
+# CI can supply its already packaged fast-jar with
+# --build-context packaged=./target/quarkus-app
+FROM scratch AS packaged
+COPY --from=build /home/default/app/target/quarkus-app/ /
+
 # ---- runtime stage -----------------------------------------------------------
 FROM registry.access.redhat.com/ubi9/openjdk-21-runtime:1.24
-ENV LANGUAGE='en_US:en'
+ENV LANGUAGE='en_US:en' TZ=UTC
 
-COPY --from=build --chown=185 /home/default/app/target/quarkus-app/lib/ /deployments/lib/
-COPY --from=build --chown=185 /home/default/app/target/quarkus-app/*.jar /deployments/
-COPY --from=build --chown=185 /home/default/app/target/quarkus-app/app/ /deployments/app/
-COPY --from=build --chown=185 /home/default/app/target/quarkus-app/quarkus/ /deployments/quarkus/
+COPY --from=packaged --chown=185 / /deployments/
 
 EXPOSE 8080
 USER 185
 
-# Heap for a small (512 MB) container: -Xmx256m. Override the whole line with
-# JAVA_OPTS_APPEND at run time if the container is larger or smaller.
-ENV JAVA_OPTS_APPEND="-Xmx256m -Dquarkus.http.host=0.0.0.0 -Djava.util.logging.manager=org.jboss.logmanager.LogManager"
+# Use a single collector and limit JIT warm-up for a 512 MiB instance.
+ENV JAVA_OPTS="-Xms32m -Xmx256m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Duser.timezone=UTC -Djava.util.logging.manager=org.jboss.logmanager.LogManager"
 ENV JAVA_APP_JAR="/deployments/quarkus-run.jar"
 
 ENTRYPOINT [ "/opt/jboss/container/java/run/run-java.sh" ]
