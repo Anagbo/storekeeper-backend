@@ -9,6 +9,7 @@ import com.storekeeper.api.sync.PushRecords.Checked;
 import com.storekeeper.api.sync.PushRecords.Event;
 import com.storekeeper.api.sync.PushRecords.Thing;
 import io.quarkus.security.Authenticated;
+import io.vertx.ext.web.RoutingContext;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.Consumes;
@@ -45,11 +46,15 @@ public class SyncResource {
     @Inject
     ObjectMapper mapper;
 
+    @Inject
+    RoutingContext request;
+
     @POST
     @Path("/push")
     @Consumes(MediaType.APPLICATION_JSON)
     @Produces(MediaType.APPLICATION_JSON)
     public Response push(byte[] body) {
+        SyncMeasurement.Counts counts = SyncMeasurement.forCall(request, "/v1/sync/push");
         if (body.length > MAX_BYTES) {
             return tooLarge();
         }
@@ -68,7 +73,10 @@ public class SyncResource {
         JsonNode events = array(batch, "events");
         JsonNode things = array(batch, "things");
         boolean restore = restore(batch);
+        counts.recordsIn = events.size() + things.size();
+        counts.restore = restore;
         Caller caller = caller(shopId);
+        counts.shopId = shopId;
         if (events.size() + things.size() > MAX_RECORDS) {
             return tooLarge();
         }
@@ -81,7 +89,9 @@ public class SyncResource {
         for (JsonNode t : things) {
             checkedThings.add(PushRecords.thing(t, shopId, caller, now, restore));
         }
-        return Response.ok(sync.push(caller, shopId, checkedEvents, checkedThings, restore)).build();
+        SyncService.PushResult result = sync.push(caller, shopId, checkedEvents, checkedThings, restore);
+        counts.recordsOut = result.acceptedIds().size();
+        return Response.ok(result).build();
     }
 
     /** The batch's {@code restore} flag: absent or null is false; anything but a JSON boolean is 400. */
@@ -103,6 +113,7 @@ public class SyncResource {
     public SyncService.PullResult pull(@QueryParam("shopId") String shopId,
             @QueryParam("since") @DefaultValue("0") long since,
             @QueryParam("limit") @DefaultValue("500") int limit) {
+        SyncMeasurement.Counts counts = SyncMeasurement.forCall(request, "/v1/sync/pull");
         UUID shop;
         try {
             shop = UUID.fromString(shopId == null ? "" : shopId);
@@ -113,7 +124,10 @@ public class SyncResource {
             throw new BadRequestException("since must be >= 0 and limit >= 1");
         }
         Caller caller = caller(shop);
-        return sync.pull(caller, shop, since, Math.min(limit, MAX_PULL));
+        counts.shopId = shop;
+        SyncService.PullResult result = sync.pull(caller, shop, since, Math.min(limit, MAX_PULL));
+        counts.recordsOut = result.events().size() + result.things().size();
+        return result;
     }
 
     /**
