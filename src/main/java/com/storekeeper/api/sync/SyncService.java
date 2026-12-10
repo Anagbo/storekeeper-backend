@@ -75,7 +75,7 @@ public class SyncService {
 
     /** {@code latestSeq} is the highest seq stored for the shop (0 when none), whatever the page holds. */
     public record PullResult(List<PulledEvent> events, List<PulledThing> things, long cursor, boolean hasMore,
-            long latestSeq) {
+            long latestSeq, UUID serverEpoch) {
     }
 
     /**
@@ -93,6 +93,7 @@ public class SyncService {
         int rows = 0;
         boolean hasMore = false;
         long latestSeq;
+        UUID serverEpoch;
         try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement("""
                 SELECT * FROM (
                   (SELECT 'e' AS rec, seq, id, shop_id, device_id, actor_id, sold_by, type AS name, v,
@@ -146,11 +147,18 @@ public class SyncService {
                 }
             }
             latestSeq = cursor(c, shopId);
+            try (PreparedStatement settings = c.prepareStatement("SELECT server_epoch FROM server_settings");
+                    ResultSet rs = settings.executeQuery()) {
+                if (!rs.next()) {
+                    throw new IllegalStateException("missing server epoch");
+                }
+                serverEpoch = rs.getObject(1, UUID.class);
+            }
             SyncAccess.seen(c, caller, clock.now());
         } catch (SQLException | JsonProcessingException e) {
             throw new IllegalStateException("pull failed", e);
         }
-        return new PullResult(events, things, cursor, hasMore, latestSeq);
+        return new PullResult(events, things, cursor, hasMore, latestSeq, serverEpoch);
     }
 
     /** A timestamptz column as epoch ms (the wire format), or null. */
