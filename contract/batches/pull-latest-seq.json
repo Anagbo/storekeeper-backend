@@ -1,5 +1,5 @@
 {
-  "description": "latestSeq on the pull answer is the shop's highest stored seq, 0 when the shop has no records. stale: the phone kept since=5000 from before a server reset and the shop's highest seq is now 2, so latestSeq < since and the phone pulls again from 0. emptyShop: a first pull of a shop with no records.",
+  "description": "All three pulls reach the same database. In stale, latestSeq < since reveals a reset. In emptyShop, the first pull returns the database epoch even though the shop has no records. In changedEpoch, the new database has already reached the old cursor. The phone compares serverEpoch with its saved epoch and pulls again from 0.",
   "stale": {
     "since": 5000,
     "response": {
@@ -7,7 +7,8 @@
       "things": [],
       "cursor": 5000,
       "hasMore": false,
-      "latestSeq": 2
+      "latestSeq": 2,
+      "serverEpoch": "d695592c-8110-4848-b799-c4838037ac38"
     }
   },
   "emptyShop": {
@@ -17,7 +18,20 @@
       "things": [],
       "cursor": 0,
       "hasMore": false,
-      "latestSeq": 0
+      "latestSeq": 0,
+      "serverEpoch": "d695592c-8110-4848-b799-c4838037ac38"
+    }
+  },
+  "changedEpoch": {
+    "since": 2,
+    "savedServerEpoch": "70ba6e3a-501d-47c1-b9f0-8040e61a3344",
+    "response": {
+      "events": [],
+      "things": [],
+      "cursor": 2,
+      "hasMore": false,
+      "latestSeq": 2,
+      "serverEpoch": "d695592c-8110-4848-b799-c4838037ac38"
     }
   }
 }

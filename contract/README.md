@@ -7,7 +7,7 @@ wire format and the merge rules.
 
 - `events/` – one file per event type (`transaction`, `payment`, `reminder`, `signature`, `stockEvent`, `attentionAck`).
 - `things/` – one file per thing kind (`product`, `customer`, `supplier`, `debt`, `shop`).
-- `batches/` – scenarios: a merge of two devices, a tombstone against an older update, cache fields that get stripped, a debt collection (payment and income pair), the owner's restore push after a server wipe (`restore-push.json`, see "Restore push"), pull answers with `latestSeq` for a stale cursor and an empty shop (`pull-latest-seq.json`, see "Pull").
+- `batches/` – scenarios: a merge of two devices, a tombstone against an older update, cache fields that get stripped, a debt collection (payment and income pair), the owner's restore push after a server wipe (`restore-push.json`, see "Restore push"), and pull answers with `latestSeq` and `serverEpoch` (`pull-latest-seq.json`, see "Pull").
 - `capabilities.json` – capability names, the role table, limit names, plan reasons and which capability each record kind needs.
 - `shared-phone.json` – the seller PIN hashing parameters with test vectors (PIN, salt, hash) for the phone's own hashing, and where `soldBy` is allowed. `batches/shared-phone-sale.json` – a sale with `soldBy` accepted and one rejected with `invalid_soldBy`. See "Shared phone".
 - `auth/` – one file per sign-in endpoint (`method`, `path`, `bearer` (`null`, `owner` or `salesperson`), `request`, `status`, `response`; `null` means no body), and `auth/errors/` one per error the client must handle (wrong PIN, locked, rate limited, revoked device, reused refresh token, unregistered shop, a user id that is taken, a staff phone that is in use, a new PIN that is the same as the current or temp one, `not_in_plan` and `limit_reached` (see "Capabilities and plans"), `not_shared` for a seller PIN change from a phone that is not shared and `pin_version_conflict` for one started from an older `pinVersion` (see "Shared phone"), `device_in_other_shops` for removing a phone someone outside the owner's shops also uses (see "Removing a phone"), `removed_from_shop` and `moved_shop` (see "Why access was lost"), `owner_only` for a restore push by a salesperson (see "Restore push"), `unauthorized` for a missing or invalid token, `forbidden` for a salesperson on an owner endpoint or a shop not in the token). Every error body is `{"error": "<code>"}`, except the three access reasons (`device_revoked`, `removed_from_shop`, `moved_shop`), which also carry `message` (plain English the phone may show) and, for `moved_shop`, `toShopId` and `toShopName`. `AuthContractTest` calls each endpoint with the request (ids, phones, PINs and tokens swapped for live ones) and checks the answer has exactly the fixture's status, field names and JSON types; values may differ, except an error's code, which must match. The tables are in `docs/auth.md`.
@@ -198,10 +198,13 @@ An owner may push everything (within the plan). A salesperson may push only what
   "things": [{ "id": "", "shopId": "", "kind": "", "data": {}, "fieldClock": { "name": { "t": 1796025600000, "d": "" } }, "updatedAt": 1796025600000, "deletedAt": null, "seq": 2 }],
   "cursor": 2,
   "hasMore": false,
-  "latestSeq": 2
+  "latestSeq": 2,
+  "serverEpoch": "d695592c-8110-4848-b799-c4838037ac38"
 }
 ```
 `latestSeq` is the highest `seq` stored for the shop, 0 when it has no records. It is on every pull answer, also an empty page, and does not depend on `since`, `limit` or the role (in the middle of a long pull it is above `cursor`). `latestSeq < since` means the phone's cursor is not from this server's data (a server reset): pull again from `since=0`. See `batches/pull-latest-seq.json`.
+
+`serverEpoch` is the database's public UUID. Every pull page returns it, including an empty page. All shops share it. It survives an app restart and changes when a wiped database is initialized again. Save it alongside each shop's cursor. If a pull returns a different epoch from the one saved with that cursor, discard the page and pull the shop again from `since=0`, even when `latestSeq >= since`. Older apps can ignore the field.
 
 Both lists are in `seq` order, and tombstones are included. Store `cursor` per shop and pass it as `since` next time; keep pulling while `hasMore` is true. Never set it from a push response. A successful push or pull updates the device's last seen time (the device in the token), at most once every 5 minutes.
 
