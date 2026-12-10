@@ -4,11 +4,18 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.agroal.api.AgroalDataSource;
+import io.quarkus.arc.Arc;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.List;
 import java.util.UUID;
+import javax.sql.DataSource;
 
 /** Loads the shared fixtures in contract/ and gives them fresh ids so tests do not collide. */
 final class Fixtures {
@@ -27,9 +34,25 @@ final class Fixtures {
             if (in == null) {
                 throw new IllegalArgumentException("no fixture contract/" + path);
             }
-            return (ObjectNode) JSON.readTree(in);
+            ObjectNode fixture = (ObjectNode) JSON.readTree(in);
+            if (path.equals("batches/pull-latest-seq.json")) {
+                // Bind the example epoch to the database used for this contract run.
+                String epoch = storedEpoch(Arc.container().instance(AgroalDataSource.class).get()).toString();
+                fixture.findParents("serverEpoch").forEach(parent -> ((ObjectNode) parent).put("serverEpoch", epoch));
+            }
+            return fixture;
         } catch (IOException e) {
             throw new UncheckedIOException(e);
+        } catch (SQLException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    static UUID storedEpoch(DataSource database) throws SQLException {
+        try (Connection c = database.getConnection(); Statement query = c.createStatement();
+                ResultSet row = query.executeQuery("SELECT server_epoch FROM server_settings")) {
+            row.next();
+            return row.getObject(1, UUID.class);
         }
     }
 
