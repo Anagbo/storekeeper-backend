@@ -23,4 +23,6 @@ Use a Neon **pooled** JDBC host and mount the JWT key pair as read-only Secret M
 
 The production pool uses `QUARKUS_DATASOURCE_JDBC_MIN_SIZE=0`, `QUARKUS_DATASOURCE_JDBC_MAX_SIZE=3`, `QUARKUS_DATASOURCE_JDBC_IDLE_REMOVAL_INTERVAL=1M`, `QUARKUS_DATASOURCE_JDBC_BACKGROUND_VALIDATION_INTERVAL=0` and `QUARKUS_DATASOURCE_JDBC_ENABLE_KEEP_ALIVE=false`. Keep these values for the pilot.
 
-The production build enables JSON response compression and disables datasource health checks. Use `/healthz/ready` for the startup probe and `/healthz/live` for liveness. Both can run while Neon sleeps.
+The production image binds `QUARKUS_HTTP_HOST=0.0.0.0`. Its build settings include `QUARKUS_HTTP_ENABLE_COMPRESSION=true`, `QUARKUS_HTTP_COMPRESS_MEDIA_TYPES=application/json` and `QUARKUS_DATASOURCE_HEALTH_ENABLED=false`. Use `/healthz/ready` for the startup probe and `/healthz/live` for liveness. Both can run while Neon sleeps.
+
+If startup reports a missing `mp.jwt.verify.publickey.location`, set `JWT_PUBLIC_KEY_LOCATION`. A missing `quarkus.datasource.jdbc.url` maps to `QUARKUS_DATASOURCE_JDBC_URL`.
