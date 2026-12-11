@@ -6,7 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.BooleanNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.storekeeper.api.access.Role;
 import com.storekeeper.api.access.TestTokens;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -277,6 +279,42 @@ class SyncContractTest {
         assertScenario(scenario, thing(pullAll(owner), id.toString()));
     }
 
+    @Test
+    void requireItemsSyncsToBothRolesAndFollowsItsOwnFieldClock() {
+        String shopId = shop.toString();
+        ObjectNode enabled = Fixtures.record("things/shop.json", shop).put("id", shopId);
+        long enabledAt = enabled.get("at").asLong();
+        JsonNode first = push(Fixtures.batch(shop, deviceA, List.of(), List.of(enabled)));
+        assertEquals(List.of(shopId), ids(first.get("acceptedIds")), first.toString());
+
+        String salesperson = TestTokens.salesperson(shop);
+        for (String token : List.of(owner, salesperson)) {
+            JsonNode pulled = thing(pullAll(token), shopId);
+            assertEquals(BooleanNode.TRUE, pulled.at("/data/requireItems"));
+            assertEquals(enabledAt, pulled.at("/fieldClock/requireItems/t").longValue());
+            assertEquals(deviceA.toString(), pulled.at("/fieldClock/requireItems/d").textValue());
+        }
+
+        long disabledAt = enabledAt + 2;
+        ObjectNode disabled = enabled.deepCopy().put("at", disabledAt).put("deviceId", deviceB.toString());
+        disabled.putObject("changes").put("requireItems", false);
+        JsonNode second = push(Fixtures.batch(shop, deviceB, List.of(), List.of(disabled)));
+        assertEquals(List.of(shopId), ids(second.get("acceptedIds")), second.toString());
+
+        ObjectNode delayed = enabled.deepCopy().put("at", enabledAt + 1);
+        delayed.putObject("changes").put("requireItems", true).put("name", "Ama's Market");
+        JsonNode third = push(Fixtures.batch(shop, deviceA, List.of(), List.of(delayed)));
+        assertEquals(List.of(shopId), ids(third.get("acceptedIds")), third.toString());
+
+        for (String token : List.of(owner, salesperson)) {
+            JsonNode pulled = thing(pull(token, first.get("cursor").asLong(), 500), shopId);
+            assertEquals(BooleanNode.FALSE, pulled.at("/data/requireItems"));
+            assertEquals(disabledAt, pulled.at("/fieldClock/requireItems/t").longValue());
+            assertEquals(deviceB.toString(), pulled.at("/fieldClock/requireItems/d").textValue());
+            assertEquals("Ama's Market", pulled.at("/data/name").textValue());
+        }
+    }
+
     // ---- concurrency -------------------------------------------------------------
 
     @Test
@@ -435,6 +473,42 @@ class SyncContractTest {
         assertEquals("[{\"productId\":\"p1\",\"quantityMilli\":2500,\"unit\":\"kg\",\"unitPricePesewas\":1200,\"total_amount\":3000}]",
                 salePayload.get("items_json").asText());
         assertFalse(salesPull.get("events").get(1).get("payload").has("unitCostPesewas"));
+    }
+
+    @Test
+    void salespersonCannotPushRequireItems() {
+        String shopId = shop.toString();
+        ObjectNode shopThing = Fixtures.record("things/shop.json", shop).put("id", shopId);
+        JsonNode res = push(TestTokens.salesperson(shop),
+                Fixtures.batch(shop, deviceA, List.of(), List.of(shopThing)));
+        assertEquals(List.of(), ids(res.get("acceptedIds")));
+        assertEquals(List.of(shopId), ids(res.get("rejected")));
+        assertEquals(List.of("owner_only"), res.get("rejected").findValuesAsText("reason"));
+        assertTrue(pullAll(owner).get("things").isEmpty());
+    }
+
+    @Test
+    void salespersonCanSyncAnOfflineSaleWithoutItemsAfterRequireItemsIsEnabled() {
+        String shopId = shop.toString();
+        ObjectNode shopThing = Fixtures.record("things/shop.json", shop).put("id", shopId);
+        JsonNode setting = push(Fixtures.batch(shop, deviceA, List.of(), List.of(shopThing)));
+        assertEquals(List.of(shopId), ids(setting.get("acceptedIds")), setting.toString());
+        assertEquals(BooleanNode.TRUE, thing(pullAll(owner), shopId).at("/data/requireItems"));
+
+        UUID salesperson = UUID.randomUUID();
+        String token = TestTokens.token(salesperson, Role.SALESPERSON, shop);
+        ObjectNode sale = Fixtures.record("events/transaction.json", shop)
+                .put("actorId", salesperson.toString())
+                .put("deviceId", deviceB.toString())
+                .put("createdAt", shopThing.get("at").asLong() - 1);
+        ((ObjectNode) sale.get("payload")).put("items_json", "[]");
+        JsonNode res = push(token, Fixtures.batch(shop, deviceB, List.of(sale), List.of()));
+        List<String> saleIds = List.of(sale.get("id").asText());
+        assertEquals(saleIds, ids(res.get("acceptedIds")), res.toString());
+        assertTrue(res.get("rejected").isEmpty());
+        JsonNode events = pullAll(owner).get("events");
+        assertEquals(saleIds, ids(events));
+        assertEquals("[]", events.get(0).at("/payload/items_json").textValue());
     }
 
     // ---- validation ----------------------------------------------------------------

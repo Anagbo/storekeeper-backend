@@ -10,6 +10,7 @@
     "currency": "GHS",
     "currencyExponent": 2,
     "businessId": null,
+    "requireItems": true,
     "momoReceivingNumber": "0241234567",
     "momoReceivingNetwork": "MTN",
     "paystackPayoutNumber": "0201234567",

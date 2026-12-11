@@ -157,6 +157,8 @@ A `signature` payload is `{ targetType, targetId, method, source }`: `targetType
 
 Thing change: `{ id, shopId, kind, deviceId, at, changes: { field: value } }`. Merged field by field: the later `(at, deviceId)` wins, and an exact tie goes to the larger JSON value text. `deletedAt` is a field like any other, so a tombstone beats older updates, and only a newer explicit `deletedAt: null` restores a record. `updatedAt` is worked out by the server (the latest `at` over all fields). A debt's plan-start fields (`planStartDueDate`, `planStartCarryPesewas`, `planStartedAt`, `planStartAfterId`) are ordinary fields, merged one by one like the rest. Cache fields are stripped (and counted in a metric), not rejected: customer `totalDebtPesewas`; debt `amountPesewas`, `status`, `installmentsRemaining`, `totalInstallments`, `installmentPaymentCarryPesewas`, `nextDueDate`, `isInstallmentPlan` (and the old `total_owed`); product `onHandMilli`.
 
+A shop thing can carry `requireItems`, the optional JSON boolean for “Salespeople must add items” (`things/shop.json`). The app treats an absent value as `false`. Only the owner can push this setting. Both owners and salespeople receive it on pull, and it merges by field clock. The server stores and syncs the setting without enforcing it on sales. An otherwise valid sale without items is accepted even if the shop's current value is `true`.
+
 Response:
 ```json
 { "acceptedIds": ["uuid"], "rejected": [{ "id": "uuid", "reason": "conflict" }], "cursor": 123 }
