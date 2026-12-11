@@ -9,6 +9,9 @@ import com.storekeeper.api.sync.PushRecords.Event;
 import com.storekeeper.api.sync.PushRecords.Thing;
 import io.agroal.api.AgroalDataSource;
 import io.micrometer.core.instrument.MeterRegistry;
+import io.quarkus.runtime.StartupEvent;
+import jakarta.enterprise.event.Observes;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
@@ -41,6 +44,9 @@ public class SyncService {
 
     /** Whole push refused with 404: the shop was never registered. */
     public static final String SHOP_NOT_REGISTERED = "shop_not_registered";
+
+    /** Reason given to every record while the dev reject switch is on. */
+    public static final String DEV_FORCED_REJECTION = "dev_forced_rejection";
 
     public record Rejection(String id, String reason) {
     }
@@ -143,6 +149,16 @@ public class SyncService {
     @Inject
     MeterRegistry metrics;
 
+    /** Dev only: reject every pushed record and store nothing. Off unless the owner turns it on by hand. */
+    @ConfigProperty(name = "storekeeper.dev.reject-pushed-records", defaultValue = "false")
+    boolean rejectPushedRecords;
+
+    void onStart(@Observes StartupEvent ev) {
+        if (rejectPushedRecords) {
+            LOG.warn("DEV: rejecting all pushed records");
+        }
+    }
+
     @Transactional
     public PushResult push(UUID shopId, List<Checked<Event>> events, List<Checked<Thing>> things) {
         List<String> accepted = new ArrayList<>();
@@ -151,11 +167,11 @@ public class SyncService {
             lockShop(c, shopId);
             requireRegisteredShop(c, shopId);
             for (Checked<Event> e : events) {
-                String reason = e.ok() ? applyEvent(c, e.record()) : e.reason();
+                String reason = !e.ok() ? e.reason() : rejectPushedRecords ? DEV_FORCED_REJECTION : applyEvent(c, e.record());
                 record(e.id(), reason, accepted, rejected);
             }
             for (Checked<Thing> t : things) {
-                String reason = t.ok() ? applyThing(c, t.record()) : t.reason();
+                String reason = !t.ok() ? t.reason() : rejectPushedRecords ? DEV_FORCED_REJECTION : applyThing(c, t.record());
                 record(t.id(), reason, accepted, rejected);
             }
             return new PushResult(accepted, rejected, cursor(c, shopId));
