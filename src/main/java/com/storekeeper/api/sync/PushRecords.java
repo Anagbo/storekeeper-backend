@@ -120,6 +120,7 @@ public final class PushRecords {
                 throw new Rejected(INVALID);
             }
             checkMoney(payload);
+            checkNoNul(payload);
             if (type.equals("transaction")) {
                 checkSaleLines(payload);
             }
@@ -175,12 +176,41 @@ public final class PushRecords {
                 }
             }
             checkMoney(c);
+            checkNoNul(c);
             if (!RolePermissions.mayPushThing(caller.role(), kind, c)) {
                 throw new Rejected(RolePermissions.OWNER_ONLY);
             }
             return new Checked<>(rawId, new Thing(id, shopId, kind, deviceId, at, c), null);
         } catch (Rejected r) {
             return new Checked<>(rawId, null, r.reason);
+        }
+    }
+
+    /**
+     * PostgreSQL's {@code jsonb} cannot hold the character U+0000 in a string, so a record with one
+     * would fail at the database and take the whole batch down with a 500 (audit S-16). It is
+     * {@code invalid} for that record only. Looks at every key and string value at any depth, and
+     * into the lines of {@code items_json}, where an escaped {@code \u0000} becomes the character.
+     */
+    static void checkNoNul(JsonNode node) {
+        if (node.isObject()) {
+            Iterator<Map.Entry<String, JsonNode>> it = node.fields();
+            while (it.hasNext()) {
+                Map.Entry<String, JsonNode> e = it.next();
+                if (e.getKey().indexOf('\0') >= 0) {
+                    throw new Rejected(INVALID);
+                }
+                if (e.getKey().equals(ITEMS_JSON) && e.getValue().isTextual()) {
+                    checkNoNul(lines(e.getValue()));
+                }
+                checkNoNul(e.getValue());
+            }
+        } else if (node.isArray()) {
+            for (JsonNode v : node) {
+                checkNoNul(v);
+            }
+        } else if (node.isTextual() && node.asText().indexOf('\0') >= 0) {
+            throw new Rejected(INVALID);
         }
     }
 

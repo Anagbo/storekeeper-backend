@@ -1178,7 +1178,8 @@ public class AuthService {
     }
 
     static String text(String raw, String field) {
-        if (raw == null || raw.isBlank() || raw.length() > MAX_TEXT) {
+        // U+0000 cannot be stored in PostgreSQL text: it would be a 500, so it is a 400 (audit S-16).
+        if (raw == null || raw.isBlank() || raw.length() > MAX_TEXT || raw.indexOf('\0') >= 0) {
             throw AuthFailure.invalid(field);
         }
         return raw.strip();
