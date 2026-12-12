@@ -4,6 +4,8 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -75,9 +77,35 @@ public final class OwnerOnly {
         return !THING_KINDS.contains(kind);
     }
 
+    /**
+     * A field name without case, underscores or dashes, so {@code unit_cost_pesewas},
+     * {@code UnitCostPesewas} and {@code unit-cost-pesewas} are one name (audit S-17). Every
+     * owner-only comparison below goes through it.
+     */
+    static String normalised(String name) {
+        return name.toLowerCase(java.util.Locale.ROOT).replace("_", "").replace("-", "");
+    }
+
+    /** True when {@code name} is one of {@code fields} in any spelling. */
+    static boolean isOneOf(Set<String> fields, String name) {
+        String wanted = normalised(name);
+        return fields.stream().anyMatch(f -> normalised(f).equals(wanted));
+    }
+
+    /** The keys of {@code node} that are one of {@code fields} in any spelling. */
+    private static List<String> keysOf(Set<String> fields, ObjectNode node) {
+        List<String> found = new ArrayList<>();
+        node.fieldNames().forEachRemaining(k -> {
+            if (isOneOf(fields, k)) {
+                found.add(k);
+            }
+        });
+        return found;
+    }
+
     /** A change to an owner-only field; null counts too, because it would clear the owner's value. */
     static boolean thingWritesOwnerOnly(String kind, ObjectNode changes) {
-        return thingFields(kind).stream().anyMatch(changes::has);
+        return !keysOf(thingFields(kind), changes).isEmpty();
     }
 
     /**
@@ -85,7 +113,7 @@ public final class OwnerOnly {
      * salesperson's phone does not know the cost and sends {@code cost_at_sale_pesewas: null}.
      */
     static boolean eventWritesOwnerOnly(String type, ObjectNode payload) {
-        if (EVENT_FIELDS.getOrDefault(type, Set.of()).stream().anyMatch(payload::hasNonNull)) {
+        if (keysOf(EVENT_FIELDS.getOrDefault(type, Set.of()), payload).stream().anyMatch(payload::hasNonNull)) {
             return true;
         }
         Set<String> lineFields = LINE_FIELDS.getOrDefault(type, Set.of());
@@ -95,7 +123,7 @@ public final class OwnerOnly {
         }
         try {
             for (JsonNode line : JSON.readTree(items.asText())) {
-                if (lineFields.stream().anyMatch(line::hasNonNull)) {
+                if (line.isObject() && keysOf(lineFields, (ObjectNode) line).stream().anyMatch(line::hasNonNull)) {
                     return true;
                 }
             }
@@ -107,13 +135,13 @@ public final class OwnerOnly {
 
     /** Removes owner-only fields from a thing's data and field clock, in place. */
     public static void hideThingFields(String kind, ObjectNode data, ObjectNode fieldClock) {
-        data.remove(thingFields(kind));
-        fieldClock.remove(thingFields(kind));
+        data.remove(keysOf(thingFields(kind), data));
+        fieldClock.remove(keysOf(thingFields(kind), fieldClock));
     }
 
     /** Removes owner-only fields from an event payload, in place, including inside {@code items_json}. */
     public static void hideEventFields(String type, ObjectNode payload) {
-        payload.remove(EVENT_FIELDS.getOrDefault(type, Set.of()));
+        payload.remove(keysOf(EVENT_FIELDS.getOrDefault(type, Set.of()), payload));
         Set<String> lineFields = LINE_FIELDS.getOrDefault(type, Set.of());
         JsonNode items = payload.get(ITEMS_JSON);
         if (lineFields.isEmpty() || items == null || items.isNull()) {
@@ -144,7 +172,7 @@ public final class OwnerOnly {
         boolean changed = false;
         for (JsonNode line : lines) {
             if (line.isObject()) {
-                for (String key : keys) {
+                for (String key : keysOf(keys, (ObjectNode) line)) {
                     changed |= ((ObjectNode) line).remove(key) != null;
                 }
             }

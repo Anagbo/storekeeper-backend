@@ -323,9 +323,9 @@ public class SyncService {
         return found;
     }
 
-    /** A field name without case or underscores, so snake_case and camelCase spellings are equal. */
+    /** A field name without case, underscores or dashes, so snake_case and camelCase spellings are equal. */
     private static String normalisedName(String name) {
-        return name.replace("_", "").toLowerCase(java.util.Locale.ROOT);
+        return OwnerOnly.normalised(name);
     }
 
     /** Equal values; null and missing are the same, and numbers compare by value (900 and 900.0 are equal). */
