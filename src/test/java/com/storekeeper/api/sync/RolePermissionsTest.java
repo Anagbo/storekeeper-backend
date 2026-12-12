@@ -172,6 +172,9 @@ class RolePermissionsTest {
 
     ObjectNode thing(String kind, Consumer<ObjectNode> change) {
         ObjectNode t = Fixtures.record("things/" + kind + ".json", shop);
+        if (kind.equals("shop")) {
+            t.put("id", shop.toString()); // a shop thing is keyed by the shop id
+        }
         change.accept((ObjectNode) t.get("changes"));
         return t;
     }

@@ -152,6 +152,11 @@ public final class PushRecords {
             if (!SyncTypes.isThingKind(kind)) {
                 throw new Rejected(UNKNOWN_KIND);
             }
+            // A shop thing is the shop's own record, keyed by the shop id; one with another id would
+            // collide with another shop's record, because thing ids are unique across shops (audit S-9).
+            if (kind.equals("shop") && !id.equals(batchShop)) {
+                throw new Rejected(INVALID);
+            }
             // Orders the field-by-field merge, so a wrong clock must not win for good (audit S-8).
             long at = Math.min(notAhead(epochMs(n.get("at")), now), now.plus(MERGE_CLOCK_AHEAD).toEpochMilli());
             JsonNode changes = n.get("changes");
