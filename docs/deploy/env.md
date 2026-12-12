@@ -11,6 +11,7 @@ Use a Neon **pooled** JDBC host and mount the JWT key pair as read-only Secret M
 | `JWT_PUBLIC_KEY_LOCATION` | Required verification-key PEM location | `/secrets/verification/public.pem` |
 | `JWT_ISSUER` | Issuer for signing and verification | `storekeeper` |
 | `CORS_ORIGINS` | Comma-separated exact browser origins. Empty by default. | `https://pilot.example.org` |
+| `PILOT_OWNER_PHONES` | Comma-separated owner phone numbers that may register a shop (`register-shop`, also reconnecting after a reset). Write them in international form, as the app sends them; spaces and dashes are ignored. A number in the local `0…` form never matches and is reported at startup. **Empty or unset closes registration in prod** (a warning at startup); any other number gets `409 registration_failed`. Salespersons need not be listed. The startup log shows how many numbers were read, masked to the last 3 digits. | `+233 24 412 3456,+233201234567` |
 | `PORT` | HTTP port on 0.0.0.0, supplied by Cloud Run | `8080` |
 | `LOG_LEVEL` | Application log threshold. INFO includes the per-sync measurement. | `INFO` |
 | `HTTP_PROXY_FORWARDING` | Use forwarded client IPs for authentication limits. Enable only behind a proxy that overwrites the forwarded header. | `false` |
@@ -18,6 +19,8 @@ Use a Neon **pooled** JDBC host and mount the JWT key pair as read-only Secret M
 | `AUTH_RATE_LIMIT_PER_IP` | Authentication attempts per IP per window | `60` |
 | `AUTH_RATE_LIMIT_PER_PHONE` | Authentication attempts per phone per window | `10` |
 | `AUTH_REFRESH_GRACE` | Same-device refresh retry grace period | `PT120S` |
+| `AUTH_RATE_LIMIT_STAFF_PER_SHOP` | Add-salesperson calls per shop per staff window (each hashes a PIN); over it `429 too_many_attempts` | `30` |
+| `AUTH_RATE_LIMIT_STAFF_WINDOW` | Add-salesperson counting window | `PT1H` |
 | `TZ` | Container time zone | `UTC` |
 | `JAVA_OPTS` | Image JVM options. Defaults include a 32–256 MiB heap, Serial GC, first-tier compilation and UTC. | See Dockerfile |
 

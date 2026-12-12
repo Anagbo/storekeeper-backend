@@ -95,11 +95,11 @@ Codes the client must handle:
 | `seller_pin_not_set` | 409 | a seller PIN change from the phone before the owner set a first PIN |
 | `pin_version_conflict` | 409 | a seller PIN change from the phone whose `baseVersion` is not the stored `pinVersion` (the owner set or reset the PIN since). Nothing changed: download `GET /v1/device/sellers` again |
 | `shop_not_registered` | 404 | `POST /v1/sync/push` for a shop that was never registered |
-| `registration_failed` | 409 | register-shop: the phone or the `shopId` already exists |
+| `registration_failed` | 409 | register-shop: the phone or the `shopId` already exists, or the phone is not on the server's pilot owner list (`PILOT_OWNER_PHONES`); the same answer for all of them |
 | `user_id_taken` | 409 | register-shop: a user already has that `userId` |
 | `shop_exists` | 409 | `POST /shops`: the `shopId` already exists |
 | `phone_in_use` | 409 | staff create: the phone already belongs to a user, owner or salesperson (an account is never both), other than a salesperson this owner removed |
-| `too_many_attempts` | 429 | rate limit (per IP or per phone); counted before the fields are checked, so an invalid request counts too |
+| `too_many_attempts` | 429 | rate limit (per IP or per phone); counted before the fields are checked, so an invalid request counts too. Staff create: more than 30 calls for one shop within an hour |
 
 ### Access reasons
 
@@ -164,6 +164,12 @@ The full list and the record mapping are in `contract/README.md` "Capabilities a
 | `deviceName` | string | yes | 1 to 100 characters |
 
 Errors: `400 invalid_phone|invalid_pin|invalid_name|invalid_userId|invalid_shopId|invalid_shopName|invalid_country|invalid_deviceId|invalid_deviceName|invalid_body`, `403 device_revoked`, `409 registration_failed`, `409 user_id_taken`, `429 too_many_attempts`.
+
+Pilot: only owner numbers on the server's list (`PILOT_OWNER_PHONES`, see `docs/deploy/env.md`) may
+register. Any other number gets `409 registration_failed`, the same status, body and PIN-hash time as a
+number that has an account, after the fields are checked and before anything is stored. Reconnecting
+after a server reset is a registration too, so it works for a listed owner. Salespersons need not be
+listed: owners add them as before.
 
 ### `POST /v1/auth/login` (no bearer) → `200` Session
 
@@ -249,7 +255,7 @@ already covers the new shop; the refresh token does not change. If the answer is
 | `phone` | string | yes | |
 | `tempPin` | string | yes | 6 digits; must be changed at first sign-in |
 
-Response `{"userId": string}`. Errors: `401 unauthorized`, `400 invalid_shopId` (path), `403 forbidden` (salesperson token, or `shopId` not in the token), `400 invalid_name|invalid_phone|invalid_tempPin|invalid_body`, `403 owner_only`, `403 limit_reached`, `409 phone_in_use`.
+Response `{"userId": string}`. Errors: `401 unauthorized`, `400 invalid_shopId` (path), `403 forbidden` (salesperson token, or `shopId` not in the token), `400 invalid_name|invalid_phone|invalid_tempPin|invalid_body`, `403 owner_only`, `403 limit_reached`, `409 phone_in_use`, `429 too_many_attempts` (more than 30 calls for this shop within an hour; each call hashes a PIN).
 
 A phone that has an account is `409 phone_in_use`, except a salesperson who belongs to no shop now and
 was removed from a shop of this owner. They are added to `shopId` again with the same `userId`, the

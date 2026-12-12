@@ -15,7 +15,8 @@ import org.jboss.logging.Logger;
 /**
  * Per-IP and per-phone limits on login, registration, PIN change and recovery, kept in
  * {@code auth_rate_limit}. Every attempt counts, right or wrong; over the limit the
- * answer is 429 {@code too_many_attempts} for known and unknown phones alike.
+ * answer is 429 {@code too_many_attempts} for known and unknown phones alike. Adding a salesperson
+ * is limited per shop the same way ({@link #staffAdd}).
  *
  * <p>Behind a proxy the client IP comes from {@code X-Forwarded-For} only when
  * {@code HTTP_PROXY_FORWARDING=true}; otherwise every request looks like the proxy.
@@ -41,14 +42,21 @@ public class RateLimiter {
     @ConfigProperty(name = "auth.rate-limit.per-phone", defaultValue = "10")
     int perPhone;
 
+    /** Salespersons an owner may add to one shop per {@link #staffWindow}; each add costs a PIN hash. */
+    @ConfigProperty(name = "auth.rate-limit.staff-per-shop", defaultValue = "30")
+    int staffPerShop;
+
+    @ConfigProperty(name = "auth.rate-limit.staff-window", defaultValue = "PT1H")
+    Duration staffWindow;
+
     /** Counts one attempt; throws 429 when the IP or the phone is over its limit. */
     @Transactional(dontRollbackOn = AuthFailure.class)
     public void attempt(String ip, String rawPhone) {
         Instant now = clock.now();
         String phone = Phones.normalise(rawPhone);
         try (Connection c = dataSource.getConnection()) {
-            boolean over = hit(c, "ip:" + (ip == null ? "unknown" : ip), now) > perIp;
-            if (phone != null && hit(c, "phone:" + SecretHash.tokenHash(phone), now) > perPhone) {
+            boolean over = hit(c, "ip:" + (ip == null ? "unknown" : ip), now, window) > perIp;
+            if (phone != null && hit(c, "phone:" + SecretHash.tokenHash(phone), now, window) > perPhone) {
                 over = true;
             }
             if (ThreadLocalRandom.current().nextInt(100) == 0) {
@@ -63,7 +71,24 @@ public class RateLimiter {
         }
     }
 
-    private int hit(Connection c, String bucket, Instant now) throws SQLException {
+    /**
+     * Counts one add-salesperson call for {@code shopId}, before its PIN is hashed; 429
+     * {@code too_many_attempts} once the shop is over {@link #staffPerShop} in {@link #staffWindow}.
+     */
+    @Transactional(dontRollbackOn = AuthFailure.class)
+    public void staffAdd(java.util.UUID shopId) {
+        Instant now = clock.now();
+        try (Connection c = dataSource.getConnection()) {
+            if (hit(c, "staff:" + shopId, now, staffWindow) > staffPerShop) {
+                LOG.infof("add-salesperson rate limit hit for shop %s", shopId);
+                throw new AuthFailure(429, "too_many_attempts");
+            }
+        } catch (SQLException e) {
+            throw new IllegalStateException("rate limit failed", e);
+        }
+    }
+
+    private int hit(Connection c, String bucket, Instant now, Duration window) throws SQLException {
         Instant expired = now.minus(window);
         return Sql.one(c, """
                 INSERT INTO auth_rate_limit (bucket, window_start, hits) VALUES (?, ?, 1)

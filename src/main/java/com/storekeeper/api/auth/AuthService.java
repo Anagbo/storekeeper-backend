@@ -77,6 +77,9 @@ public class AuthService {
     @Inject
     MeterRegistry metrics;
 
+    @Inject
+    PilotOwners pilotOwners;
+
     /** The fixed log message and counter name for each use of the refresh grace window. */
     public static final String REFRESH_GRACE_USED = "refresh_grace_used";
 
@@ -86,6 +89,11 @@ public class AuthService {
 
     // ---------------------------------------------------------------- registration
 
+    /**
+     * Only a number on the pilot owner list ({@link PilotOwners}) may register. Any other number is
+     * refused before the database is touched, with the answer a taken number gets (409
+     * {@code registration_failed}) and after the same PIN hash work, so a stranger learns nothing.
+     */
     @Transactional(dontRollbackOn = AuthFailure.class)
     public Session registerShop(AuthApi.RegisterShop r) {
         String phone = phone(r.phone());
@@ -97,6 +105,11 @@ public class AuthService {
         String country = country(r.country());
         UUID deviceId = uuid(r.deviceId(), "deviceId");
         String deviceName = text(r.deviceName(), "deviceName");
+        if (!pilotOwners.mayRegister(phone)) {
+            SecretHash.burn(pin); // a taken number costs one PIN hash too
+            LOG.infof("registration refused for phone %s: not on the pilot owner list", Phones.mask(phone));
+            throw new RegistrationRefused("registration_failed");
+        }
         Instant now = clock.now();
         try (Connection c = dataSource.getConnection()) {
             requireUsableDevice(c, deviceId);

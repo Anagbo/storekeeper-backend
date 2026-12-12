@@ -45,6 +45,9 @@ ones before pushing.
 ## Decisions (owner, 8 Dec 2026)
 16. **Restore push.** After a server wipe the owner re-registers the same shop id and the owner's phone pushes everything it holds back with `"restore": true`, the shop's owner only. The first phone to register the shop id after a full wipe gets the shop; a half-forgotten server is a support case. The plan need not be restored first. See "Restore push" below.
 
+## Decisions (security fixes before the pilot, 12 Dec 2026)
+17. **Registration only for pilot owners.** `POST /v1/auth/register-shop` accepts only owner phone numbers on the server's pilot list. Any other number gets `409 {"error": "registration_failed"}`, exactly what a number that already has an account gets, so the app's existing message is reused. Reconnecting after a server reset is a registration too and works for a listed owner. Salespersons need not be listed. Adding a salesperson (`POST /v1/shops/{shopId}/staff`) is limited to 30 calls per shop per hour; over it the answer is `429 {"error": "too_many_attempts"}`, the body of `auth/errors/too_many_attempts.json`.
+
 ## Why access was lost
 All `403`. The server reads the database at every call, so the phone hears the reason on every later call, not only the first. The body is the code, a plain English `message`, and for `moved_shop` the shop the person belongs to now:
 ```json

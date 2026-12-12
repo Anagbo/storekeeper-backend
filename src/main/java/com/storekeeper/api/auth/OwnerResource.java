@@ -37,6 +37,9 @@ public class OwnerResource {
     @Inject
     SharedPhones sharedPhones;
 
+    @Inject
+    RateLimiter limits;
+
     @POST
     @Path("/shops")
     public Response addShop(AuthApi.NewShop body) {
@@ -50,7 +53,9 @@ public class OwnerResource {
     public Response addStaff(@PathParam("shopId") String shopId, AuthApi.NewStaff body) {
         UUID shop = AuthService.uuid(shopId, "shopId");
         Caller owner = callers.requireOwnerOf(shop);
-        UUID userId = auth.addStaff(owner.userId(), shop, AuthResource.required(body));
+        AuthApi.NewStaff r = AuthResource.required(body);
+        limits.staffAdd(shop);
+        UUID userId = auth.addStaff(owner.userId(), shop, r);
         return Response.status(201).entity(Map.of("userId", userId.toString())).build();
     }
 
