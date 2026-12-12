@@ -30,6 +30,8 @@ Use a Neon **pooled** JDBC host and mount the JWT key pair as read-only Secret M
 
 The production pool uses `QUARKUS_DATASOURCE_JDBC_MIN_SIZE=0`, `QUARKUS_DATASOURCE_JDBC_MAX_SIZE=3`, `QUARKUS_DATASOURCE_JDBC_IDLE_REMOVAL_INTERVAL=1M`, `QUARKUS_DATASOURCE_JDBC_BACKGROUND_VALIDATION_INTERVAL=0` and `QUARKUS_DATASOURCE_JDBC_ENABLE_KEEP_ALIVE=false`. Keep these values for the pilot.
 
+The production profile (`application-prod.properties`) stops reading any request body at 300 KB (`quarkus.http.limits.max-body-size=300K`). It counts the size after decompression, so a small gzip body that inflates is refused too. A push batch is at most 256 KB; the app's own limit answers `413 batch_too_large` between 256 and 300 KB.
+
 ## Lock and statement timeouts
 
 So that no request can hold one of the 3 connections for long, give every connection `lock_timeout=4s` and `statement_timeout=8s`. Append them to `QUARKUS_DATASOURCE_JDBC_URL` as the `options` parameter (URL-encoded):
