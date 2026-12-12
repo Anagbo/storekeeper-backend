@@ -41,6 +41,16 @@ public final class PushRecords {
     /** Thing fields holding a time: epoch ms or null, not ahead of the server. */
     static final List<String> THING_TIME_FIELDS = List.of("createdAt", ThingMerge.DELETED_AT, "planStartedAt");
 
+    private static final Map<String, Set<String>> EVENT_TEXT_FIELDS = Map.of(
+            "transaction", Set.of("customer_name", "customer_phone", "note"),
+            "payment", Set.of("customer_name"));
+    private static final Map<String, Set<String>> THING_TEXT_FIELDS = Map.of(
+            "customer", Set.of("name", "phone"),
+            "debt", Set.of("customerName", "phone"),
+            "product", Set.of("name"),
+            "supplier", Set.of("name"));
+    private static final Set<String> LINE_TEXT_FIELDS = Set.of("name");
+
     public static final String INVALID = "invalid";
     public static final String SHOP_NOT_ALLOWED = "shop_not_allowed";
     public static final String SHOP_MISMATCH = "shop_mismatch";
@@ -120,7 +130,7 @@ public final class PushRecords {
                 throw new Rejected(INVALID);
             }
             checkMoney(payload);
-            checkNoNul(payload);
+            checkText(payload, EVENT_TEXT_FIELDS.getOrDefault(type, Set.of()));
             if (type.equals("transaction")) {
                 checkSaleLines(payload);
             }
@@ -176,7 +186,7 @@ public final class PushRecords {
                 }
             }
             checkMoney(c);
-            checkNoNul(c);
+            checkText(c, THING_TEXT_FIELDS.getOrDefault(kind, Set.of()));
             if (!RolePermissions.mayPushThing(caller.role(), kind, c)) {
                 throw new Rejected(RolePermissions.OWNER_ONLY);
             }
@@ -187,27 +197,30 @@ public final class PushRecords {
     }
 
     /**
-     * PostgreSQL's {@code jsonb} cannot hold the character U+0000 in a string, so a record with one
-     * would fail at the database and take the whole batch down with a 500 (audit S-16). It is
-     * {@code invalid} for that record only. Looks at every key and string value at any depth, and
-     * into the lines of {@code items_json}, where an escaped {@code \u0000} becomes the character.
+     * Rejects U+0000 in any key or string (PostgreSQL cannot store it) and objects or arrays in
+     * known text fields. The text field list applies to the immediate object only. The NUL check
+     * also covers nested values and decoded {@code items_json} lines.
      */
-    static void checkNoNul(JsonNode node) {
+    private static void checkText(JsonNode node, Set<String> textFields) {
         if (node.isObject()) {
             Iterator<Map.Entry<String, JsonNode>> it = node.fields();
             while (it.hasNext()) {
                 Map.Entry<String, JsonNode> e = it.next();
-                if (e.getKey().indexOf('\0') >= 0) {
+                String field = e.getKey();
+                JsonNode value = e.getValue();
+                if (field.indexOf('\0') >= 0 || textFields.contains(field) && value.isContainerNode()) {
                     throw new Rejected(INVALID);
                 }
-                if (e.getKey().equals(ITEMS_JSON) && e.getValue().isTextual()) {
-                    checkNoNul(lines(e.getValue()));
+                if (field.equals(ITEMS_JSON) && value.isTextual()) {
+                    for (JsonNode line : lines(value)) {
+                        checkText(line, LINE_TEXT_FIELDS);
+                    }
                 }
-                checkNoNul(e.getValue());
+                checkText(value, Set.of());
             }
         } else if (node.isArray()) {
             for (JsonNode v : node) {
-                checkNoNul(v);
+                checkText(v, Set.of());
             }
         } else if (node.isTextual() && node.asText().indexOf('\0') >= 0) {
             throw new Rejected(INVALID);
