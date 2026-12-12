@@ -23,10 +23,29 @@ Use a Neon **pooled** JDBC host and mount the JWT key pair as read-only Secret M
 | `AUTH_REFRESH_GRACE` | Same-device refresh retry grace period | `PT120S` |
 | `AUTH_RATE_LIMIT_STAFF_PER_SHOP` | Add-salesperson calls per shop per staff window (each hashes a PIN); over it `429 too_many_attempts` | `30` |
 | `AUTH_RATE_LIMIT_STAFF_WINDOW` | Add-salesperson counting window | `PT1H` |
+| `AUTH_HASH_CONCURRENCY` | Sign-in flows that hash a PIN or recovery code (600,000 iterations) at the same time on one instance. Keep it below the pool size (3), so sync always has a connection. | `2` |
+| `AUTH_HASH_WAIT` | How long a sign-in waits for one of those places; then `503 busy` with `Retry-After: 2`, and nothing is changed | `PT2S` |
 | `TZ` | Container time zone | `UTC` |
 | `JAVA_OPTS` | Image JVM options. Defaults include a 32–256 MiB heap, Serial GC, first-tier compilation and UTC. | See Dockerfile |
 
 The production pool uses `QUARKUS_DATASOURCE_JDBC_MIN_SIZE=0`, `QUARKUS_DATASOURCE_JDBC_MAX_SIZE=3`, `QUARKUS_DATASOURCE_JDBC_IDLE_REMOVAL_INTERVAL=1M`, `QUARKUS_DATASOURCE_JDBC_BACKGROUND_VALIDATION_INTERVAL=0` and `QUARKUS_DATASOURCE_JDBC_ENABLE_KEEP_ALIVE=false`. Keep these values for the pilot.
+
+## Lock and statement timeouts
+
+So that no request can hold one of the 3 connections for long, give every connection `lock_timeout=4s` and `statement_timeout=8s`. Append them to `QUARKUS_DATASOURCE_JDBC_URL` as the `options` parameter (URL-encoded):
+
+```
+&options=-c%20lock_timeout%3D4s%20-c%20statement_timeout%3D8s
+```
+
+Check once after deploying: a query `SHOW lock_timeout` on the app's connection gives `4s`. If the pooled endpoint refuses the parameter at connect time (an error naming the `options` startup parameter), leave it out of the URL and set the same values on the role instead, once, from the Neon SQL editor:
+
+```
+ALTER ROLE pilot_app SET lock_timeout = '4s';
+ALTER ROLE pilot_app SET statement_timeout = '8s';
+```
+
+The migrations at startup run with the same limits; a migration that rebuilds a large table may need a higher `statement_timeout` for that one deploy. A push no longer waits for another push of the same shop: it is answered `503 busy` with `Retry-After: 2` at once. A lock or statement timeout anywhere else ends that request with a 500, and the app retries as for any server error.
 
 The production image binds `QUARKUS_HTTP_HOST=0.0.0.0`. Its build settings include `QUARKUS_HTTP_ENABLE_COMPRESSION=true`, `QUARKUS_HTTP_COMPRESS_MEDIA_TYPES=application/json` and `QUARKUS_DATASOURCE_HEALTH_ENABLED=false`. Use `/healthz/ready` for the startup probe and `/healthz/live` for liveness. Both can run while Neon sleeps.
 

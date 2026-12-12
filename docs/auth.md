@@ -100,6 +100,7 @@ Codes the client must handle:
 | `shop_exists` | 409 | `POST /shops`: the `shopId` already exists |
 | `phone_in_use` | 409 | staff create: the phone already belongs to a user, owner or salesperson (an account is never both), other than a salesperson this owner removed |
 | `too_many_attempts` | 429 | rate limit (per IP or per phone); counted before the fields are checked, so an invalid request counts too. Staff create: more than 30 calls for one shop within an hour |
+| `busy` | 503 | the server is already hashing its limit of PINs (`AUTH_HASH_CONCURRENCY`, 2 per instance) and none came free within 2 s; header `Retry-After: 2`; nothing changed, try again (register, login, change-pin, recover, new-recovery-code, staff create, staff PIN reset) |
 
 ### Access reasons
 

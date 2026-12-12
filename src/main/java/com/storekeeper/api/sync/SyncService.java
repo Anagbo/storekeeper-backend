@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.storekeeper.api.Busy;
 import com.storekeeper.api.access.Caller;
 import com.storekeeper.api.access.Capability;
 import com.storekeeper.api.access.Plan;
@@ -42,9 +43,9 @@ import java.util.UUID;
 import org.jboss.logging.Logger;
 
 /**
- * Applies a push batch for one shop in one transaction, holding
- * {@code pg_advisory_xact_lock} on the shop so that, per shop, seq order equals
- * commit order (design 3.3). Every seq comes from the global {@code sync_seq}.
+ * Applies a push batch for one shop in one transaction, holding a lock on the shop's row so
+ * that, per shop, seq order equals commit order (design 3.3); a second push of the same shop at
+ * the same time is answered 503 {@code busy}. Every seq comes from the global {@code sync_seq}.
  */
 @ApplicationScoped
 public class SyncService {
@@ -214,7 +215,6 @@ public class SyncService {
         List<Rejection> rejected = new ArrayList<>();
         try (Connection c = dataSource.getConnection()) {
             lockShop(c, shopId);
-            requireRegisteredShop(c, shopId);
             SyncAccess.require(c, caller, shopId);
             if (restore && !caller.isOwner()) {
                 throw new AuthFailure(403, RolePermissions.OWNER_ONLY);
@@ -377,20 +377,19 @@ public class SyncService {
         }
     }
 
-    static long lockKey(UUID shopId) {
-        return shopId.getMostSignificantBits() ^ shopId.getLeastSignificantBits();
-    }
+    /** PostgreSQL's {@code lock_not_available}, the answer to {@code NOWAIT} on a locked row. */
+    private static final String LOCK_NOT_AVAILABLE = "55P03";
 
-    private static void lockShop(Connection c, UUID shopId) throws SQLException {
-        try (PreparedStatement ps = c.prepareStatement("SELECT pg_advisory_xact_lock(?)")) {
-            ps.setLong(1, lockKey(shopId));
-            ps.execute();
-        }
-    }
-
-    /** Shops are made on the device and registered through /v1/auth or /v1/shops; a push never creates one. */
-    private static void requireRegisteredShop(Connection c, UUID shopId) throws SQLException {
-        try (PreparedStatement ps = c.prepareStatement("SELECT 1 FROM shop WHERE id = ?")) {
+    /**
+     * Locks the shop's own row for this push, so that per shop seq order equals commit order (design
+     * 3.3); no shared key that another shop could collide with. {@code NOWAIT}: while another push of
+     * the same shop holds it, this one is answered 503 {@code busy} at once ({@link Busy}) instead of
+     * holding a database connection while it waits. {@code FOR NO KEY UPDATE}: inserts elsewhere that
+     * only reference the shop are not held up. Shops are made on the device and registered through
+     * /v1/auth or /v1/shops; a push never creates one, so a shop with no row is 404.
+     */
+    private void lockShop(Connection c, UUID shopId) throws SQLException {
+        try (PreparedStatement ps = c.prepareStatement("SELECT 1 FROM shop WHERE id = ? FOR NO KEY UPDATE NOWAIT")) {
             ps.setObject(1, shopId);
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
@@ -399,6 +398,13 @@ public class SyncService {
                             .entity(Map.of("error", SHOP_NOT_REGISTERED)).build());
                 }
             }
+        } catch (SQLException e) {
+            if (!LOCK_NOT_AVAILABLE.equals(e.getSQLState())) {
+                throw e;
+            }
+            LOG.infof("push for shop %s answered busy: another push of the shop is running", shopId);
+            metrics.counter("sync.push.busy").increment();
+            throw new Busy();
         }
     }
 

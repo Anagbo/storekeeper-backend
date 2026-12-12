@@ -339,7 +339,7 @@ class SyncContractTest {
                             events.add(e);
                             pushed.add(e.get("id").asText());
                         }
-                        push(Fixtures.batch(shop, device, events, List.of()));
+                        pushUntilNotBusy(Fixtures.batch(shop, device, events, List.of()));
                     }
                     return null;
                 }));
@@ -378,6 +378,24 @@ class SyncContractTest {
         assertEquals(batchesPerDevice * eventsPerBatch * 2, pushed.size());
         assertEquals(seenIds.size(), new HashSet<>(seenIds).size(), "an event was pulled twice");
         assertEquals(pushed, new HashSet<>(seenIds), "the puller skipped records");
+    }
+
+    /**
+     * A push that meets another push of the shop is answered 503 busy and changes nothing; like the
+     * app, the device sends the same batch again (here without the 2 s Retry-After, to keep it short).
+     */
+    void pushUntilNotBusy(ObjectNode batch) throws InterruptedException {
+        for (int attempt = 0; attempt < 200; attempt++) {
+            io.restassured.response.Response r = given().auth().oauth2(owner).contentType(ContentType.JSON)
+                    .body(batch.toString()).post("/v1/sync/push");
+            if (r.statusCode() == 200) {
+                return;
+            }
+            assertEquals(503, r.statusCode(), r.asString());
+            assertEquals("busy", json(r.asString()).get("error").asText());
+            Thread.sleep(10);
+        }
+        throw new AssertionError("still busy after 200 attempts");
     }
 
     static Set<String> ConcurrentHashSetOf() {

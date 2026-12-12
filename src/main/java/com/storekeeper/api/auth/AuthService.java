@@ -80,6 +80,10 @@ public class AuthService {
     @Inject
     PilotOwners pilotOwners;
 
+    /** Every flow below that hashes a PIN or recovery code takes a permit before its first database call. */
+    @Inject
+    HashGate hashes;
+
     /** The fixed log message and counter name for each use of the refresh grace window. */
     public static final String REFRESH_GRACE_USED = "refresh_grace_used";
 
@@ -92,7 +96,7 @@ public class AuthService {
     /**
      * Only a number on the pilot owner list ({@link PilotOwners}) may register. Any other number is
      * refused before the database is touched, with the answer a taken number gets (409
-     * {@code registration_failed}) and after the same PIN hash work, so a stranger learns nothing.
+     * {@code registration_failed}) and after the same hash work, so a stranger learns nothing.
      */
     @Transactional(dontRollbackOn = AuthFailure.class)
     public Session registerShop(AuthApi.RegisterShop r) {
@@ -105,18 +109,31 @@ public class AuthService {
         String country = country(r.country());
         UUID deviceId = uuid(r.deviceId(), "deviceId");
         String deviceName = text(r.deviceName(), "deviceName");
-        if (!pilotOwners.mayRegister(phone)) {
-            SecretHash.burn(pin); // a taken number costs one PIN hash too
+        boolean listed = pilotOwners.mayRegister(phone); // before any hashing or database work
+        // Hashed before a database connection is taken. A refused number does the same work as a
+        // taken one, so the time of the answer tells nothing either.
+        String pinHash;
+        NewCode code;
+        try (HashGate.Permit permit = hashes.enter()) {
+            pinHash = SecretHash.hash(pin);
+            code = NewCode.make();
+        }
+        if (!listed) {
             LOG.infof("registration refused for phone %s: not on the pilot owner list", Phones.mask(phone));
             throw new RegistrationRefused("registration_failed");
         }
+        return registerShop(phone, pinHash, code, name, userId, shopId, shopName, country, deviceId, deviceName);
+    }
+
+    private Session registerShop(String phone, String pinHash, NewCode code, String name, UUID userId, UUID shopId,
+            String shopName, String country, UUID deviceId, String deviceName) {
         Instant now = clock.now();
         try (Connection c = dataSource.getConnection()) {
             requireUsableDevice(c, deviceId);
             // The phone's own id becomes the user id, so records made before sign-up carry it already.
             if (Sql.update(c, """
                     INSERT INTO app_user (id, phone, pin_hash, name, created_at, role) VALUES (?, ?, ?, ?, ?, 'owner')
-                    ON CONFLICT DO NOTHING""", userId, phone, SecretHash.hash(pin), name, now) == 0) {
+                    ON CONFLICT DO NOTHING""", userId, phone, pinHash, name, now) == 0) {
                 boolean phoneTaken = Sql.one(c, "SELECT 1 FROM app_user WHERE phone = ?", rs -> 1, phone) != null;
                 LOG.infof("registration refused for phone %s", Phones.mask(phone));
                 throw new RegistrationRefused(phoneTaken ? "registration_failed" : "user_id_taken");
@@ -130,11 +147,11 @@ public class AuthService {
             }
             Sql.update(c, "INSERT INTO membership (user_id, shop_id, role, created_at) VALUES (?, ?, 'owner', ?)",
                     userId, shopId, now);
-            String code = newRecoveryCode(c, userId, now);
+            storeRecoveryCode(c, userId, code, now);
             Access access = access(c, userId);
             attachDevice(c, userId, deviceId, deviceName, now);
             LOG.infof("registered shop %s for user %s (phone %s)", shopId, userId, Phones.mask(phone));
-            return issue(c, userId, access, deviceId, null, null, now, code);
+            return issue(c, userId, access, deviceId, null, null, now, code.code());
         } catch (SQLException e) {
             throw new IllegalStateException("register failed", e);
         }
@@ -162,7 +179,8 @@ public class AuthService {
         UUID deviceId = uuid(r.deviceId(), "deviceId");
         String deviceName = text(r.deviceName(), "deviceName");
         Instant now = clock.now();
-        try (Connection c = dataSource.getConnection()) {
+        // The stored hash is read first, so the check runs with the connection held: one permit caps that.
+        try (HashGate.Permit permit = hashes.enter(); Connection c = dataSource.getConnection()) {
             User user = checkPin(c, phone, pin, now);
             // After the PIN check, so a removed number cannot be found by trying numbers.
             Access access = access(c, user.id());
@@ -188,11 +206,12 @@ public class AuthService {
             throw AuthFailure.invalid("newPin");
         }
         Instant now = clock.now();
-        try (Connection c = dataSource.getConnection()) {
+        // The new PIN is hashed only once the old one is right, so a wrong guess costs one hash, not two.
+        try (HashGate.Permit permit = hashes.enter(); Connection c = dataSource.getConnection()) {
             User user = checkPin(c, phone, pin, now);
             Access access = access(c, user.id());
             requireUsableDevice(c, deviceId);
-            setPin(c, user.id(), newPin, false);
+            setPinHash(c, user.id(), SecretHash.hash(newPin), false);
             revokeUserTokens(c, user.id(), now);
             attachDevice(c, user.id(), deviceId, deviceName, now);
             LOG.infof("user %s changed their PIN", user.id());
@@ -211,7 +230,8 @@ public class AuthService {
         UUID deviceId = uuid(r.deviceId(), "deviceId");
         String deviceName = text(r.deviceName(), "deviceName");
         Instant now = clock.now();
-        try (Connection c = dataSource.getConnection()) {
+        // The new PIN and code are hashed only once the code is right, so a wrong guess costs one hash.
+        try (HashGate.Permit permit = hashes.enter(); Connection c = dataSource.getConnection()) {
             User user = lockUser(c, phone);
             if (user == null) {
                 SecretHash.burn(code);
@@ -232,12 +252,13 @@ public class AuthService {
             }
             requireUsableDevice(c, deviceId);
             Sql.update(c, "UPDATE recovery_code SET used_at = ? WHERE user_id = ? AND used_at IS NULL", now, user.id());
-            setPin(c, user.id(), newPin, false);
+            setPinHash(c, user.id(), SecretHash.hash(newPin), false);
             revokeUserTokens(c, user.id(), now);
-            String next = newRecoveryCode(c, user.id(), now);
+            NewCode next = NewCode.make();
+            storeRecoveryCode(c, user.id(), next, now);
             attachDevice(c, user.id(), deviceId, deviceName, now);
             LOG.infof("owner %s reset their PIN with a recovery code", user.id());
-            return issue(c, user.id(), access, deviceId, null, null, now, next);
+            return issue(c, user.id(), access, deviceId, null, null, now, next.code());
         } catch (SQLException e) {
             throw new IllegalStateException("recover failed", e);
         }
@@ -267,6 +288,13 @@ public class AuthService {
     public AuthApi.RecoveryCode newRecoveryCode(UUID ownerId, UUID deviceId, AuthApi.NewRecoveryCode r) {
         String pin = pin(r.pin(), "pin");
         Instant now = clock.now();
+        try (HashGate.Permit permit = hashes.enter()) {
+            NewCode next = NewCode.make(); // hashed before the connection is taken
+            return newRecoveryCode(ownerId, deviceId, pin, next, now);
+        }
+    }
+
+    private AuthApi.RecoveryCode newRecoveryCode(UUID ownerId, UUID deviceId, String pin, NewCode next, Instant now) {
         try (Connection c = dataSource.getConnection()) {
             String phone = Sql.one(c, "SELECT phone FROM app_user WHERE id = ?", rs -> rs.getString(1), ownerId);
             if (phone == null) {
@@ -281,12 +309,12 @@ public class AuthService {
             }
             int replaced = Sql.update(c, "UPDATE recovery_code SET used_at = ? WHERE user_id = ? AND used_at IS NULL",
                     now, user.id());
-            String code = newRecoveryCode(c, user.id(), now);
+            storeRecoveryCode(c, user.id(), next, now);
             AuthAudit.record(c, AuthAudit.OWNER_NEW_RECOVERY_CODE, AuthAudit.firstOwnedShop(c, user.id()),
                     user.id(), deviceId, now);
             LOG.infof("owner %s made a new recovery code (%s)", user.id(),
                     replaced == 0 ? "had none" : "old code invalidated");
-            return new AuthApi.RecoveryCode(code);
+            return new AuthApi.RecoveryCode(next.code());
         } catch (SQLException e) {
             throw new IllegalStateException("new recovery code failed", e);
         }
@@ -551,7 +579,7 @@ public class AuthService {
     public UUID addStaff(UUID ownerId, UUID shopId, AuthApi.NewStaff r) {
         String name = text(r.name(), "name");
         String phone = phone(r.phone());
-        String tempPin = pin(r.tempPin(), "tempPin");
+        String tempPinHash = hashOutsideTheDatabase(pin(r.tempPin(), "tempPin"));
         Instant now = clock.now();
         try (Connection c = dataSource.getConnection()) {
             requireOwnerOf(c, ownerId, shopId);
@@ -570,9 +598,9 @@ public class AuthService {
             boolean created = Sql.update(c, """
                     INSERT INTO app_user (id, phone, pin_hash, name, created_at, must_change_pin, role)
                     VALUES (?, ?, ?, ?, ?, true, 'salesperson') ON CONFLICT (phone) DO NOTHING""",
-                    userId, phone, SecretHash.hash(tempPin), name, now) == 1;
+                    userId, phone, tempPinHash, name, now) == 1;
             if (!created) {
-                userId = reinstate(c, ownerId, phone, name, tempPin);
+                userId = reinstate(c, ownerId, phone, name, tempPinHash);
             }
             Sql.update(c, "INSERT INTO membership (user_id, shop_id, role, created_at) VALUES (?, ?, 'salesperson', ?)",
                     userId, shopId, now);
@@ -590,7 +618,7 @@ public class AuthService {
      * id, gets the new name and temp PIN, and the devices their removal blocked work again. Refresh
      * tokens revoked by the removal stay revoked.
      */
-    private UUID reinstate(Connection c, UUID ownerId, String phone, String name, String tempPin)
+    private UUID reinstate(Connection c, UUID ownerId, String phone, String name, String tempPinHash)
             throws SQLException {
         // Locks the user row, so two adds at once cannot both bring them back.
         User user = lockUser(c, phone);
@@ -612,14 +640,14 @@ public class AuthService {
                   AND d.revoked_reason = 'staff_removed'""", user.id());
         Sql.update(c, "DELETE FROM staff_removal WHERE user_id = ?", user.id());
         Sql.update(c, "UPDATE app_user SET name = ? WHERE id = ?", name, user.id());
-        setPin(c, user.id(), tempPin, true);
+        setPinHash(c, user.id(), tempPinHash, true);
         return user.id();
     }
 
     /** Sets a new temp PIN for a salesperson of the shop and ends their sessions. */
     @Transactional
     public void resetStaffPin(UUID ownerId, UUID shopId, UUID userId, AuthApi.ResetPin r) {
-        String tempPin = pin(r.tempPin(), "tempPin");
+        String tempPinHash = hashOutsideTheDatabase(pin(r.tempPin(), "tempPin"));
         Instant now = clock.now();
         try (Connection c = dataSource.getConnection()) {
             requireOwnerOf(c, ownerId, shopId);
@@ -628,7 +656,7 @@ public class AuthService {
             if (!Role.SALESPERSON.claim().equals(role)) {
                 throw new AuthFailure(404, "not_found");
             }
-            setPin(c, userId, tempPin, true);
+            setPinHash(c, userId, tempPinHash, true);
             revokeUserTokens(c, userId, now);
             LOG.infof("owner %s reset the PIN of salesperson %s", ownerId, userId);
         } catch (SQLException e) {
@@ -1089,21 +1117,34 @@ public class AuthService {
         }
     }
 
-    private static void setPin(Connection c, UUID userId, String pin, boolean mustChange) throws SQLException {
+    /** Hashes a PIN under a {@link HashGate} permit, before the caller takes a database connection. */
+    private String hashOutsideTheDatabase(String pin) {
+        try (HashGate.Permit permit = hashes.enter()) {
+            return SecretHash.hash(pin);
+        }
+    }
+
+    private static void setPinHash(Connection c, UUID userId, String pinHash, boolean mustChange) throws SQLException {
         Sql.update(c, """
                 UPDATE app_user SET pin_hash = ?, must_change_pin = ?, failed_attempts = 0, locked_until = NULL
-                WHERE id = ?""", SecretHash.hash(pin), mustChange, userId);
+                WHERE id = ?""", pinHash, mustChange, userId);
     }
 
     private static void revokeUserTokens(Connection c, UUID userId, Instant now) throws SQLException {
         Sql.update(c, "UPDATE refresh_token SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL", now, userId);
     }
 
-    private static String newRecoveryCode(Connection c, UUID userId, Instant now) throws SQLException {
-        String code = RecoveryCodes.generate();
+    /** A new recovery code and its hash, made before a database connection is taken. */
+    private record NewCode(String code, String hash) {
+        static NewCode make() {
+            String code = RecoveryCodes.generate();
+            return new NewCode(code, SecretHash.hash(RecoveryCodes.normalise(code)));
+        }
+    }
+
+    private static void storeRecoveryCode(Connection c, UUID userId, NewCode code, Instant now) throws SQLException {
         Sql.update(c, "INSERT INTO recovery_code (user_id, code_hash, created_at) VALUES (?, ?, ?)",
-                userId, SecretHash.hash(RecoveryCodes.normalise(code)), now);
-        return code;
+                userId, code.hash(), now);
     }
 
     private static Long ms(Instant t) {
