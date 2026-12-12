@@ -30,7 +30,8 @@ class OwnerOnlyTest {
         assertEquals(Map.of("stockEvent", Set.of("unitCostPesewas")), OwnerOnly.EVENT_FIELDS);
         assertEquals(Map.of("transaction", Set.of("cost_at_sale_pesewas")), OwnerOnly.LINE_FIELDS);
         assertEquals(Set.of("attentionAck"), OwnerOnly.EVENT_TYPES);
-        assertTrue(OwnerOnly.THING_KINDS.isEmpty());
+        assertEquals(Set.of("expense", "supplier_payment"), OwnerOnly.TRANSACTION_TYPES);
+        assertEquals(Set.of("supplier"), OwnerOnly.THING_KINDS);
     }
 
     @Test
@@ -44,8 +45,8 @@ class OwnerOnlyTest {
 
     @Test
     void attentionAckIsNotDeliveredToASalesperson() {
-        assertFalse(OwnerOnly.salespersonSeesEvent("attentionAck"));
-        assertTrue(OwnerOnly.salespersonSeesEvent("transaction"));
+        assertFalse(OwnerOnly.salespersonSeesEvent("attentionAck", obj("{}")));
+        assertTrue(OwnerOnly.salespersonSeesEvent("transaction", obj("{\"type\":\"sale\"}")));
         assertTrue(OwnerOnly.salespersonSeesThing("shop"));
     }
 

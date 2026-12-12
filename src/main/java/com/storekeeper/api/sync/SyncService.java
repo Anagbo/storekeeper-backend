@@ -125,8 +125,8 @@ public class SyncService {
                     cursor = seq;
                     String name = rs.getString("name");
                     if (rs.getString("rec").equals("e")) {
-                        if (owner || OwnerOnly.salespersonSeesEvent(name)) {
-                            ObjectNode payload = (ObjectNode) mapper.readTree(rs.getString("body"));
+                        ObjectNode payload = (ObjectNode) mapper.readTree(rs.getString("body"));
+                        if (owner || OwnerOnly.salespersonSeesEvent(name, payload)) {
                             if (!owner) {
                                 OwnerOnly.hideEventFields(name, payload);
                             }

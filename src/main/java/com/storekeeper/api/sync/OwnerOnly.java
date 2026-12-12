@@ -20,6 +20,8 @@ import java.util.Set;
  *   <li>The shop's Paystack payout number and network. The MoMo receiving number and
  *       network stay visible: a salesperson needs them to take a payment.</li>
  *   <li>{@code attentionAck} events, as a whole.</li>
+ *   <li>Transactions of kind {@code expense} and {@code supplier_payment}, and {@code supplier}
+ *       things, as a whole.</li>
  * </ul>
  *
  * <p>A salesperson's own sale lines therefore come back without cost; the owner's device
@@ -42,9 +44,16 @@ public final class OwnerOnly {
     public static final Map<String, Set<String>> LINE_FIELDS = Map.of(
             "transaction", Set.of("cost_at_sale_pesewas"));
 
-    public static final Set<String> THING_KINDS = Set.of();
+    /** Thing kinds a salesperson never receives. */
+    public static final Set<String> THING_KINDS = Set.of("supplier");
 
     public static final Set<String> EVENT_TYPES = Set.of("attentionAck");
+
+    /**
+     * Transaction kinds (the payload's {@code type}) a salesperson never receives: money spent,
+     * stock on credit and supplier payments (audit S-4). The cursor still moves past them.
+     */
+    public static final Set<String> TRANSACTION_TYPES = Set.of("expense", "supplier_payment");
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -55,8 +64,11 @@ public final class OwnerOnly {
         return THING_FIELDS.getOrDefault(kind, Set.of());
     }
 
-    public static boolean salespersonSeesEvent(String type) {
-        return !EVENT_TYPES.contains(type);
+    public static boolean salespersonSeesEvent(String type, JsonNode payload) {
+        if (EVENT_TYPES.contains(type)) {
+            return false;
+        }
+        return !type.equals("transaction") || !TRANSACTION_TYPES.contains(payload.path("type").asText());
     }
 
     public static boolean salespersonSeesThing(String kind) {
