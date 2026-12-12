@@ -14,7 +14,9 @@ Use a Neon **pooled** JDBC host and mount the JWT key pair as read-only Secret M
 | `PILOT_OWNER_PHONES` | Comma-separated owner phone numbers that may register a shop (`register-shop`, also reconnecting after a reset). Write them in international form, as the app sends them; spaces and dashes are ignored. A number in the local `0…` form never matches and is reported at startup. **Empty or unset closes registration in prod** (a warning at startup); any other number gets `409 registration_failed`. Salespersons need not be listed. The startup log shows how many numbers were read, masked to the last 3 digits. | `+233 24 412 3456,+233201234567` |
 | `PORT` | HTTP port on 0.0.0.0, supplied by Cloud Run | `8080` |
 | `LOG_LEVEL` | Application log threshold. INFO includes the per-sync measurement. | `INFO` |
-| `HTTP_PROXY_FORWARDING` | Use forwarded client IPs for authentication limits. Enable only behind a proxy that overwrites the forwarded header. | `false` |
+| `HTTP_PROXY_FORWARDING` | Quarkus's own forwarded-header handling. Keep it off: it would take the left-most `X-Forwarded-For` entry, which the caller writes. The authentication limits do not use it (see `CLIENT_IP_FROM_RIGHT`). | `false` |
+| `CLIENT_IP_FROM_RIGHT` | Which `X-Forwarded-For` entry, counted from the right, is the client address for the per-IP authentication limit. `1` is the last entry, the one Cloud Run's front end appends. The left-most entry is never used. Without the header, or with fewer entries, the socket address is used. | `1` |
+| `LOG_CLIENT_IP_SOURCE` | `true` logs at INFO, at most once a minute, the address the limit used (masked to the last 3 characters) and how many `X-Forwarded-For` entries the request had. For the check below; turn it off afterwards. | `false` |
 | `AUTH_RATE_LIMIT_WINDOW` | Sign-in attempt counting window | `PT15M` |
 | `AUTH_RATE_LIMIT_PER_IP` | Authentication attempts per IP per window | `60` |
 | `AUTH_RATE_LIMIT_PER_PHONE` | Authentication attempts per phone per window | `10` |
@@ -27,5 +29,13 @@ Use a Neon **pooled** JDBC host and mount the JWT key pair as read-only Secret M
 The production pool uses `QUARKUS_DATASOURCE_JDBC_MIN_SIZE=0`, `QUARKUS_DATASOURCE_JDBC_MAX_SIZE=3`, `QUARKUS_DATASOURCE_JDBC_IDLE_REMOVAL_INTERVAL=1M`, `QUARKUS_DATASOURCE_JDBC_BACKGROUND_VALIDATION_INTERVAL=0` and `QUARKUS_DATASOURCE_JDBC_ENABLE_KEEP_ALIVE=false`. Keep these values for the pilot.
 
 The production image binds `QUARKUS_HTTP_HOST=0.0.0.0`. Its build settings include `QUARKUS_HTTP_ENABLE_COMPRESSION=true`, `QUARKUS_HTTP_COMPRESS_MEDIA_TYPES=application/json` and `QUARKUS_DATASOURCE_HEALTH_ENABLED=false`. Use `/healthz/ready` for the startup probe and `/healthz/live` for liveness. Both can run while Neon sleeps.
+
+## Check the client address once on Cloud Run
+
+1. Deploy with `LOG_CLIENT_IP_SOURCE=true` (keep `HTTP_PROXY_FORWARDING=false`).
+2. Sign in once from a phone (or `curl -X POST .../v1/auth/login` with any body), then wait a minute and do it again from another network.
+3. In Logs Explorer, find the line `rate limit client address ***NNN from K X-Forwarded-For entries` and the request log entry of the same request. The last 3 characters must match the end of `httpRequest.remoteIp`. `K` is usually 1.
+4. Send one request with a made-up header, for example `curl -H "X-Forwarded-For: 1.2.3.4" ...`. The logged address must still end like `httpRequest.remoteIp`, with `K` one higher. If instead it shows `****3.4`, the front end did not append the address: set `CLIENT_IP_FROM_RIGHT` to the position that matches and repeat.
+5. Set `LOG_CLIENT_IP_SOURCE=false` again.
 
 If startup reports a missing `mp.jwt.verify.publickey.location`, set `JWT_PUBLIC_KEY_LOCATION`. A missing `quarkus.datasource.jdbc.url` maps to `QUARKUS_DATASOURCE_JDBC_URL`.

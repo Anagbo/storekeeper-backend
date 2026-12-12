@@ -18,8 +18,8 @@ import org.jboss.logging.Logger;
  * answer is 429 {@code too_many_attempts} for known and unknown phones alike. Adding a salesperson
  * is limited per shop the same way ({@link #staffAdd}).
  *
- * <p>Behind a proxy the client IP comes from {@code X-Forwarded-For} only when
- * {@code HTTP_PROXY_FORWARDING=true}; otherwise every request looks like the proxy.
+ * <p>The client address comes from {@link ClientAddress}: the right-most {@code X-Forwarded-For}
+ * entry by default (the one Cloud Run's front end appends), never the left-most.
  */
 @ApplicationScoped
 public class RateLimiter {

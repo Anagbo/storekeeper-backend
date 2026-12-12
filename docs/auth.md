@@ -388,7 +388,10 @@ These look like gaps but are on purpose; do not "fix" them in the client or the 
    send `deviceId` with every refresh. Watch the `refresh_grace_used` and "refresh token reused"
    warning counts during the pilot. A token copied off the phone and replayed within 2 minutes
    with the right device id gets the same grace; the window is kept short for that reason.
-5. **Behind a proxy**, set `HTTP_PROXY_FORWARDING=true`, or all clients share one IP limit.
+5. **Behind a proxy** the per-IP limit counts the `X-Forwarded-For` entry `CLIENT_IP_FROM_RIGHT`
+   places from the right (default 1, the last one, which Cloud Run's front end appends), never the
+   left-most one the caller writes; without the header, the socket address (`ClientAddress`). Keep
+   `HTTP_PROXY_FORWARDING=false`. Check it once on Cloud Run (`docs/deploy/env.md`).
 6. **Device ids are not secret** (mitigated: a revoke cannot affect another shop's users). Anyone
    who knows a device id (say, a former salesperson) can sign in on it with their own account.
    That links the device to their shop, so their owner sees it in the list and can revoke it, but

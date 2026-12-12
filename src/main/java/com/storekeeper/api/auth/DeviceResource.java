@@ -4,7 +4,6 @@ import com.storekeeper.api.access.Caller;
 import com.storekeeper.api.access.CallerSource;
 import io.quarkus.security.Authenticated;
 import io.vertx.core.http.HttpServerRequest;
-import io.vertx.core.net.SocketAddress;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
@@ -38,6 +37,9 @@ public class DeviceResource {
     @Inject
     RateLimiter limits;
 
+    @Inject
+    ClientAddress clientAddress;
+
     @Context
     HttpServerRequest request;
 
@@ -60,7 +62,6 @@ public class DeviceResource {
     }
 
     private String ip() {
-        SocketAddress a = request == null ? null : request.remoteAddress();
-        return a == null ? null : a.hostAddress();
+        return clientAddress.of(request);
     }
 }

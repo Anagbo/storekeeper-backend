@@ -5,7 +5,6 @@ import com.storekeeper.api.access.CallerSource;
 import com.storekeeper.api.auth.AuthApi.Session;
 import io.quarkus.security.Authenticated;
 import io.vertx.core.http.HttpServerRequest;
-import io.vertx.core.net.SocketAddress;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.Consumes;
@@ -32,6 +31,9 @@ public class AuthResource {
 
     @Inject
     CallerSource callers;
+
+    @Inject
+    ClientAddress clientAddress;
 
     @Context
     HttpServerRequest request;
@@ -76,8 +78,7 @@ public class AuthResource {
     }
 
     private String ip() {
-        SocketAddress a = request == null ? null : request.remoteAddress();
-        return a == null ? null : a.hostAddress();
+        return clientAddress.of(request);
     }
 
     @POST
