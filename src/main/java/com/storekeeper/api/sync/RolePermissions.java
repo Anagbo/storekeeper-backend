@@ -116,6 +116,25 @@ public final class RolePermissions {
                 && (role == Role.OWNER || !OwnerOnly.thingWritesOwnerOnly(kind, changes));
     }
 
+    /** Additional owner-only changes determined from the stored record, before merging clocks. */
+    static boolean mayChangeStoredThing(Role role, String kind, ObjectNode changes, ThingMerge.State current) {
+        if (role == Role.OWNER || current == null) {
+            return true;
+        }
+        boolean debt = kind.equals("debt");
+        if ((debt || kind.equals("customer")) && current.deletedAt() != null
+                && changes.path(ThingMerge.DELETED_AT).isNull()) {
+            return false;
+        }
+        String customerId = "customerId";
+        if (!debt || !changes.has(customerId)) {
+            return true;
+        }
+        return changes.hasNonNull(customerId)
+                ? changes.get(customerId).equals(current.fields().get(customerId))
+                : !current.fields().hasNonNull(customerId);
+    }
+
     /** An owner may push anything; anyone else what their capabilities cover, and never an uncovered kind. */
     private static boolean mayPush(Role role, Set<Capability> needed) {
         return role == Role.OWNER || !needed.isEmpty() && Capability.forRole(role).containsAll(needed);
@@ -167,7 +186,7 @@ public final class RolePermissions {
                 if (changes.hasNonNull(f)) {
                     out.add(Capability.DELETE_RECORDS);
                 } else {
-                    out.add(edit); // deletedAt: null brings a record back
+                    out.add(edit); // An attempted revival of a stored tombstone is checked at merge time.
                 }
             } else if (costFields.contains(f)) {
                 out.add(Capability.SET_COSTS);

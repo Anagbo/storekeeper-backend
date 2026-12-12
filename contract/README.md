@@ -55,6 +55,7 @@ ones before pushing.
 23. **Money has bounds.** Any money field above 10^12 pesewas or below -10^12 (the largest `Long` included) makes the record `invalid`, so no sum can overflow. A sale-type transaction (`sale`, `installment_sale`, `installment_addon`) never has a negative line `total_amount` or `unitPricePesewas`; a refund or correction is its own record (`payment` with a negative `signedAmountPesewas`, `income_reversal`), not a negative sale line. The shared fixtures have no discount lines, and the app has no discount concept.
 24. **No U+0000 in text.** PostgreSQL cannot store the character U+0000 in a JSON string. A record carrying it anywhere (a key or a text, at any depth, or inside the lines of `items_json`) is rejected `invalid` for that record only, and the rest of the batch is stored. In the sign-in endpoints a name with it (`name`, `shopName`, `deviceName`) is `400 invalid_<field>`.
 25. **Owner-only names in any spelling.** What a salesperson may not push, and what their pull hides (cost price, a line's cost at sale, a stock event's unit cost, the shop's Paystack payout fields), is matched on the field name lower-cased with `_` and `-` removed. Spelling a cost field `Unit_Cost_Pesewas` no longer gets past either check. The plan checks for owners (`set_costs`) still use the exact spellings of `OwnerOnly.java`.
+26. **Only the owner can restore a removed customer or debt, or reassign a stored debt.** Sending `deletedAt: null` for a stored tombstone or a different `customerId` for a stored debt is `owner_only` for a salesperson, regardless of the change's clock. A salesperson can still create the debt for their own credit sale and send `deletedAt: null` for a live record.
 
 ## Why access was lost
 All `403`. The server reads the database at every call, so the phone hears the reason on every later call, not only the first. The body is the code, a plain English `message`, and for `moved_shop` the shop the person belongs to now:
@@ -197,7 +198,7 @@ An owner may push everything (within the plan). A salesperson may push only what
 | transaction `income`, `payment` (debt payments) | yes, if the amount is not negative and `signedAmountPesewas` is not positive |
 | `reminder`, `signature` | yes |
 | `stockEvent` kind `in` (Stock arrived) | yes, if `signedQuantityMilli` is above 0 and there is no cost |
-| thing `customer`, `debt` | yes, except deleting (`deletedAt` set) |
+| thing `customer`, `debt` | yes, except deleting, restoring a tombstone, or changing the `customerId` of a stored debt (decision 26) |
 | transaction `expense` (money spent, stock on credit), `supplier_payment` | no |
 | transaction `manual_debt`, `debt_adjustment`, `income_reversal` | no |
 | `stockEvent` kind `count`, `adjust` | no |

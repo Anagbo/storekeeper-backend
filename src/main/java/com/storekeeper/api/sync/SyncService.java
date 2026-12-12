@@ -232,8 +232,7 @@ public class SyncService {
             }
             for (Checked<Thing> t : things) {
                 String reason = !t.ok() ? t.reason() : rejectPushedRecords ? DEV_FORCED_REJECTION
-                        : !restore && outsidePlan(c, plan, t.record()) ? Plan.NOT_IN_PLAN
-                        : applyThing(c, t.record());
+                        : applyThing(c, caller, plan, restore, t.record());
                 record(t.id(), reason, accepted, rejected);
             }
             PushResult result = new PushResult(accepted, rejected, cursor(c, shopId));
@@ -475,24 +474,34 @@ public class SyncService {
         }
     }
 
-    private String applyThing(Connection c, Thing t) throws SQLException {
-        ObjectNode changes = stripCache(t);
+    private String applyThing(Connection c, Caller caller, Plan plan, boolean restore, Thing t) throws SQLException {
         ThingMerge.State current = null;
+        boolean conflict = false;
         try (PreparedStatement ps = c.prepareStatement("""
                 SELECT shop_id, kind, data::text, field_clock::text, deleted_at
                 FROM thing WHERE id = ? FOR UPDATE""")) {
             ps.setObject(1, t.id());
             try (ResultSet rs = ps.executeQuery()) {
                 if (rs.next()) {
-                    if (!t.shopId().equals(rs.getObject(1)) || !t.kind().equals(rs.getString(2))) {
-                        // The same words as for an event: the log never says where else the id is used.
-                        LOG.warnf("rejected thing %s for shop %s: id exists with different content", t.id(), t.shopId());
-                        return PushRecords.CONFLICT;
+                    conflict = !t.shopId().equals(rs.getObject(1)) || !t.kind().equals(rs.getString(2));
+                    if (!conflict) {
+                        current = load(rs.getString(3), rs.getString(4), rs.getObject(5, OffsetDateTime.class));
                     }
-                    current = load(rs.getString(3), rs.getString(4), rs.getObject(5, OffsetDateTime.class));
                 }
             }
         }
+        if (!RolePermissions.mayChangeStoredThing(caller.role(), t.kind(), t.changes(), current)) {
+            return RolePermissions.OWNER_ONLY;
+        }
+        if (!restore && outsidePlan(c, plan, t)) {
+            return Plan.NOT_IN_PLAN;
+        }
+        if (conflict) {
+            // The same words as for an event: the log never says where else the id is used.
+            LOG.warnf("rejected thing %s for shop %s: id exists with different content", t.id(), t.shopId());
+            return PushRecords.CONFLICT;
+        }
+        ObjectNode changes = stripCache(t);
         if (current == null && changes.isEmpty()) {
             return null;
         }
@@ -550,12 +559,10 @@ public class SyncService {
         try {
             ObjectNode fields = (ObjectNode) mapper.readTree(data);
             ObjectNode fieldClock = (ObjectNode) mapper.readTree(clock);
-            if (fieldClock.has(ThingMerge.DELETED_AT)) {
-                if (deletedAt == null) {
-                    fields.putNull(ThingMerge.DELETED_AT);
-                } else {
-                    fields.put(ThingMerge.DELETED_AT, deletedAt.toInstant().toEpochMilli());
-                }
+            if (deletedAt != null) {
+                fields.put(ThingMerge.DELETED_AT, deletedAt.toInstant().toEpochMilli());
+            } else if (fieldClock.has(ThingMerge.DELETED_AT)) {
+                fields.putNull(ThingMerge.DELETED_AT);
             }
             return new ThingMerge.State(fields, fieldClock);
         } catch (JsonProcessingException e) {
