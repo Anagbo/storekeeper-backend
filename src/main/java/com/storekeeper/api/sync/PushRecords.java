@@ -120,6 +120,9 @@ public final class PushRecords {
                 throw new Rejected(INVALID);
             }
             checkMoney(payload);
+            if (type.equals("transaction")) {
+                checkSaleLines(payload);
+            }
             if (type.equals("signature")) {
                 checkSignature(payload);
             }
@@ -181,6 +184,34 @@ public final class PushRecords {
         }
     }
 
+    /** The largest amount a money field may hold, either sign: 10^12 pesewas (10 billion cedis). */
+    public static final long MAX_MONEY_PESEWAS = 1_000_000_000_000L;
+
+    /** Transaction kinds that sell something: their lines never carry a negative price or total. */
+    static final Set<String> SALE_TRANSACTIONS = Set.of("sale", "installment_sale", "installment_addon");
+
+    /**
+     * A sale-type transaction's lines (in {@code items_json}) may not have a negative
+     * {@code total_amount} or {@code unitPricePesewas}: a refund is a reversal record, not a sale
+     * line (audit S-15). Called after {@link #checkMoney}, so the lines are known to be readable.
+     */
+    static void checkSaleLines(JsonNode payload) {
+        if (!SALE_TRANSACTIONS.contains(payload.path("type").asText())) {
+            return;
+        }
+        JsonNode items = payload.get(ITEMS_JSON);
+        if (items == null || items.isNull()) {
+            return;
+        }
+        for (JsonNode line : lines(items)) {
+            for (String field : List.of("total_amount", "unitPricePesewas")) {
+                if (line.path(field).asLong() < 0) {
+                    throw new Rejected(INVALID);
+                }
+            }
+        }
+    }
+
     /** Money fields that do not end in Pesewas (contract exceptions, as the app stores them). */
     public static final Set<String> OTHER_MONEY_FIELDS = Set.of("total_amount", "installmentAmount");
 
@@ -206,6 +237,10 @@ public final class PushRecords {
                 JsonNode v = e.getValue();
                 if (isMoneyField(e.getKey()) && !(v.isNull() || (v.isIntegralNumber() && v.canConvertToLong()))) {
                     throw new Rejected(NON_INTEGER_MONEY);
+                }
+                if (isMoneyField(e.getKey()) && !v.isNull()
+                        && (v.asLong() > MAX_MONEY_PESEWAS || v.asLong() < -MAX_MONEY_PESEWAS)) {
+                    throw new Rejected(INVALID); // a number no shop can have: it would overflow every sum
                 }
                 if (e.getKey().equals(ITEMS_JSON) && !v.isNull()) {
                     checkMoney(lines(v));
