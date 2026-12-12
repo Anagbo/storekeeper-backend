@@ -23,6 +23,13 @@ public final class PushRecords {
     public static final Duration MAX_CLOCK_AHEAD = Duration.ofDays(1);
 
     /**
+     * A thing change's {@code at} is stored as at most this far ahead of the server clock: the
+     * record is kept (up to {@link #MAX_CLOCK_AHEAD}) but a phone with a fast clock cannot
+     * make its values beat every later real edit.
+     */
+    public static final Duration MERGE_CLOCK_AHEAD = Duration.ofMinutes(2);
+
+    /**
      * Times before 2020-01-01 are invalid: they are almost always seconds sent as
      * milliseconds. It also keeps every time a JSON long, so stored and pushed values compare equal.
      */
@@ -145,7 +152,8 @@ public final class PushRecords {
             if (!SyncTypes.isThingKind(kind)) {
                 throw new Rejected(UNKNOWN_KIND);
             }
-            long at = notAhead(epochMs(n.get("at")), now);
+            // Orders the field-by-field merge, so a wrong clock must not win for good (audit S-8).
+            long at = Math.min(notAhead(epochMs(n.get("at")), now), now.plus(MERGE_CLOCK_AHEAD).toEpochMilli());
             JsonNode changes = n.get("changes");
             if (changes == null || !changes.isObject()) {
                 throw new Rejected(INVALID);
