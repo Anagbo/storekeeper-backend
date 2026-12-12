@@ -4,7 +4,7 @@ Use a Neon **pooled** JDBC host and mount the JWT key pair as read-only Secret M
 
 | Variable | Purpose | Example or default |
 | --- | --- | --- |
-| `QUARKUS_DATASOURCE_JDBC_URL` | Required JDBC URL. Select the pooled endpoint and require TLS. If the pooler reports prepared-statement errors, append `&prepareThreshold=0`. | `jdbc:postgresql://ep-example-pooler.eu-central-1.aws.neon.tech/pilot?sslmode=require` |
+| `QUARKUS_DATASOURCE_JDBC_URL` | Required JDBC URL. Select the pooled endpoint and verify the server's certificate and host name (`verify-full`, with the JVM's own trust store). `sslmode=require` encrypts but accepts any certificate, so it does not stop a man in the middle. Neon presents a certificate from a public CA, so the default Java trust store accepts it and nothing has to be installed. If the pooler reports prepared-statement errors, append `&prepareThreshold=0`. | `jdbc:postgresql://ep-example-pooler.eu-central-1.aws.neon.tech/pilot?sslmode=verify-full&sslfactory=org.postgresql.ssl.DefaultJavaSSLFactory` |
 | `QUARKUS_DATASOURCE_USERNAME` | Neon database role with the privileges to run Flyway migrations | `pilot_app` |
 | `QUARKUS_DATASOURCE_PASSWORD` | Password for the Neon role | Secret Manager binding |
 | `JWT_PRIVATE_KEY_LOCATION` | Required signing-key PEM location | `/secrets/signing/private.pem` |
@@ -31,6 +31,12 @@ Use a Neon **pooled** JDBC host and mount the JWT key pair as read-only Secret M
 The production pool uses `QUARKUS_DATASOURCE_JDBC_MIN_SIZE=0`, `QUARKUS_DATASOURCE_JDBC_MAX_SIZE=3`, `QUARKUS_DATASOURCE_JDBC_IDLE_REMOVAL_INTERVAL=1M`, `QUARKUS_DATASOURCE_JDBC_BACKGROUND_VALIDATION_INTERVAL=0` and `QUARKUS_DATASOURCE_JDBC_ENABLE_KEEP_ALIVE=false`. Keep these values for the pilot.
 
 The production profile (`application-prod.properties`) stops reading any request body at 300 KB (`quarkus.http.limits.max-body-size=300K`). It counts the size after decompression, so a small gzip body that inflates is refused too. A push batch is at most 256 KB; the app's own limit answers `413 batch_too_large` between 256 and 300 KB.
+
+## Response headers
+
+Every answer carries `X-Content-Type-Options: nosniff`; every `/v1/auth/*` and `/v1/sync/*` answer, errors included, also carries `Cache-Control: no-store` (`SecurityHeaders`). `/v1/version` and the health probes are left cacheable. `Strict-Transport-Security` is left to the hosting: Cloud Run's front end serves HTTPS only.
+
+If the first start after changing the URL fails with a certificate or host name error, check the URL's host is the Neon endpoint name from the connection string (not an IP), then fall back to `sslmode=require` for that deploy and report it.
 
 ## Lock and statement timeouts
 
