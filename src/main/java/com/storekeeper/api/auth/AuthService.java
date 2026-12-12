@@ -101,7 +101,7 @@ public class AuthService {
     @Transactional(dontRollbackOn = AuthFailure.class)
     public Session registerShop(AuthApi.RegisterShop r) {
         String phone = phone(r.phone());
-        String pin = pin(r.pin(), "pin");
+        String pin = chosenPin(r.pin(), "pin");
         String name = text(r.name(), "name");
         UUID userId = canonicalUuid(r.userId(), "userId");
         UUID shopId = uuid(r.shopId(), "shopId");
@@ -199,7 +199,7 @@ public class AuthService {
     public Session changePin(AuthApi.ChangePin r) {
         String phone = phone(r.phone());
         String pin = pin(r.pin(), "pin");
-        String newPin = pin(r.newPin(), "newPin");
+        String newPin = chosenPin(r.newPin(), "newPin");
         UUID deviceId = uuid(r.deviceId(), "deviceId");
         String deviceName = text(r.deviceName(), "deviceName");
         if (newPin.equals(pin)) {
@@ -226,7 +226,7 @@ public class AuthService {
     public Session recoverOwnerPin(AuthApi.RecoverOwnerPin r) {
         String phone = phone(r.phone());
         String code = RecoveryCodes.normalise(r.recoveryCode());
-        String newPin = pin(r.newPin(), "newPin");
+        String newPin = chosenPin(r.newPin(), "newPin");
         UUID deviceId = uuid(r.deviceId(), "deviceId");
         String deviceName = text(r.deviceName(), "deviceName");
         Instant now = clock.now();
@@ -1166,6 +1166,15 @@ public class AuthService {
             throw AuthFailure.invalid(field);
         }
         return raw;
+    }
+
+    /** A PIN the person chooses now: 6 digits and not an easy guess ({@link WeakPins}). */
+    static String chosenPin(String raw, String field) {
+        String pin = pin(raw, field);
+        if (WeakPins.isWeak(pin)) {
+            throw new AuthFailure(400, WeakPins.CODE);
+        }
+        return pin;
     }
 
     static String text(String raw, String field) {

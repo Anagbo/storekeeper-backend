@@ -94,7 +94,7 @@ class AccessReasonsTest {
         String unknown = client.login(AuthClient.newPhone(), "111111", UUID.randomUUID()).statusCode(401)
                 .extract().asString();
         assertEquals(unknown, wrong);
-        client.changePin(s.phone, "111111", "222222", UUID.randomUUID()).statusCode(401)
+        client.changePin(s.phone, "111111", "482910", UUID.randomUUID()).statusCode(401)
                 .body("error", equalTo("invalid_credentials"));
 
         // The right PIN, on their own phone (blocked by the removal) and on a new one, every time.
