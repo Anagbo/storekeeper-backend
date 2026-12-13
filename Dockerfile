@@ -8,15 +8,19 @@
 
 # ---- build stage -------------------------------------------------------------
 FROM registry.access.redhat.com/ubi9/openjdk-21:1.24 AS build
+USER root
+RUN mkdir -p /home/default/app && chown 185:185 /home/default/app
+USER 185
 WORKDIR /home/default/app
 
 # Dependencies first, so they are cached while only sources change.
 COPY --chown=185 mvnw pom.xml ./
 COPY --chown=185 .mvn/ .mvn/
-RUN chmod +x mvnw && ./mvnw -B -ntp dependency:go-offline
+# The wrapper's Maven download fails checksum validation inside this image.
+RUN mvn -B -ntp dependency:go-offline
 
 COPY --chown=185 src/ src/
-RUN ./mvnw -B -ntp package -DskipTests
+RUN mvn -B -ntp package -DskipTests
 
 # CI can supply its already packaged fast-jar with
 # --build-context packaged=./target/quarkus-app
