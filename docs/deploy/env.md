@@ -40,18 +40,14 @@ If the first start after changing the URL fails with a certificate or host name 
 
 ## Lock and statement timeouts
 
-So that no request can hold one of the 3 connections for long, give every connection `lock_timeout=4s` and `statement_timeout=8s`. Append them to `QUARKUS_DATASOURCE_JDBC_URL` as the `options` parameter (URL-encoded):
+The pooled Neon host rejects the JDBC `options` startup parameter with `unsupported startup parameter in options`. Set the timeouts once on the database role in the Neon SQL editor.
 
-```
-&options=-c%20lock_timeout%3D4s%20-c%20statement_timeout%3D8s
+```sql
+ALTER ROLE neondb_owner SET lock_timeout = '4s';
+ALTER ROLE neondb_owner SET statement_timeout = '8s';
 ```
 
-Check once after deploying: a query `SHOW lock_timeout` on the app's connection gives `4s`. If the pooled endpoint refuses the parameter at connect time (an error naming the `options` startup parameter), leave it out of the URL and set the same values on the role instead, once, from the Neon SQL editor:
-
-```
-ALTER ROLE pilot_app SET lock_timeout = '4s';
-ALTER ROLE pilot_app SET statement_timeout = '8s';
-```
+New connections pick up these settings. After deploying, `SHOW lock_timeout` on the app's connection should return `4s`.
 
 The migrations at startup run with the same limits; a migration that rebuilds a large table may need a higher `statement_timeout` for that one deploy. A push no longer waits for another push of the same shop: it is answered `503 busy` with `Retry-After: 2` at once. A lock or statement timeout anywhere else ends that request with a 500, and the app retries as for any server error.
 
