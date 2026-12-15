@@ -10,10 +10,10 @@ wire format and the merge rules.
 - `batches/` – scenarios: a merge of two devices, a tombstone against an older update, cache fields that get stripped, a debt collection (payment and income pair), the owner's restore push after a server wipe (`restore-push.json`, see "Restore push"), and pull answers with `latestSeq` and `serverEpoch` (`pull-latest-seq.json`, see "Pull").
 - `capabilities.json` – capability names, the role table, limit names, plan reasons and which capability each record kind needs.
 - `shared-phone.json` – the seller PIN hashing parameters with test vectors (PIN, salt, hash) for the phone's own hashing, and where `soldBy` is allowed. `batches/shared-phone-sale.json` – a sale with `soldBy` accepted and one rejected with `invalid_soldBy`. See "Shared phone".
-- `auth/` – one file per sign-in endpoint (`method`, `path`, `bearer` (`null`, `owner` or `salesperson`), `request`, `status`, `response`; `null` means no body), and `auth/errors/` one per error the client must handle (wrong PIN, locked, rate limited, revoked device, reused refresh token, unregistered shop, a user id that is taken, a staff phone that is in use, a new PIN that is the same as the current or temp one, `not_in_plan` and `limit_reached` (see "Capabilities and plans"), `not_shared` for a seller PIN change from a phone that is not shared and `pin_version_conflict` for one started from an older `pinVersion` (see "Shared phone"), `device_in_other_shops` for removing a phone someone outside the owner's shops also uses (see "Removing a phone"), `removed_from_shop` and `moved_shop` (see "Why access was lost"), `owner_only` for a restore push by a salesperson (see "Restore push"), `unauthorized` for a missing or invalid token, `forbidden` for a salesperson on an owner endpoint or a shop not in the token). Every error body is `{"error": "<code>"}`, except the three access reasons (`device_revoked`, `removed_from_shop`, `moved_shop`), which also carry `message` (plain English the phone may show) and, for `moved_shop`, `toShopId` and `toShopName`. `AuthContractTest` calls each endpoint with the request (ids, phones, PINs and tokens swapped for live ones) and checks the answer has exactly the fixture's status, field names and JSON types; values may differ, except an error's code, which must match. The tables are in `docs/auth.md`.
+- `auth/` – one file per sign-in endpoint (`method`, `path`, `bearer` (`null`, `owner` or `salesperson`), `request`, `status`, `response`; `null` means no body), and `auth/errors/` one per error the client must handle (wrong PIN, locked, rate limited, revoked device, reused refresh token, unregistered shop, a user id that is taken, a staff phone that is in use, a new PIN that is the same as the current or temp one, `not_in_plan` and `limit_reached` (see "Capabilities and plans"), `not_shared` for a seller PIN change from a phone that is not shared and `pin_version_conflict` for one started from an older `pinVersion` (see "Shared phone"), `device_in_other_shops` for removing a phone someone outside the owner's shops also uses (see "Removing a phone"), `removed_from_shop` and `moved_shop` (see "Why access was lost"), `owner_only` for a restore push by a salesperson (see "Restore push"), `too_many_phones` for a 27th phone of a shop (see "Receipt identity"), `unauthorized` for a missing or invalid token, `forbidden` for a salesperson on an owner endpoint or a shop not in the token). Every error body is `{"error": "<code>"}`, except the three access reasons (`device_revoked`, `removed_from_shop`, `moved_shop`), which also carry `message` (plain English the phone may show) and, for `moved_shop`, `toShopId` and `toShopName`. `AuthContractTest` calls each endpoint with the request (ids, phones, PINs and tokens swapped for live ones) and checks the answer has exactly the fixture's status, field names and JSON types; values may differ, except an error's code, which must match. The tables are in `docs/auth.md`.
 
 Payload fields follow what the app stores. The server stores payloads as JSON and only checks
-times, money and `items_json`. Ids are fixed, so tests replace them (and `shopId`) with fresh
+times, money, `items_json`, `receipt_no` and the shop's `address` and `phone`. Ids are fixed, so tests replace them (and `shopId`) with fresh
 ones before pushing.
 
 ## Decisions (owner, 30 Nov 2026)
@@ -26,7 +26,7 @@ ones before pushing.
 ## Decisions (owner, 2 Dec 2026)
 6. **The owner's phone id is the owner's user id.** `register-shop` sends `userId`, the id the phone already writes as `actorId` on its records, and the server keeps it as the user id. It must be a full UUID (`400 invalid_userId`) that no user has (`409 user_id_taken`). A salesperson's user id is made by the server.
 7. **One account, one role.** An account is an owner or a salesperson, never both, and a salesperson belongs to exactly one shop. Adding a salesperson with a phone that already has an account (an owner's included) is `409 phone_in_use`; signing up as owner with a salesperson's phone is `409 registration_failed`. The database enforces both rules.
-8. **Shops list.** Every sign-in and refresh returns `shops: [{ id, name, role }]` next to `shopIds` (same shops, same order). `POST /v1/shops` returns an access token that already covers the new shop.
+8. **Shops list.** Every sign-in and refresh returns `shops: [{ id, name, role, phoneLetter }]` next to `shopIds` (same shops, same order). `POST /v1/shops` returns an access token that already covers the new shop. `phoneLetter` was added on 15 Dec 2026 (decision 28).
 
 ## Decisions (owner, 4 Dec 2026)
 9. **An owner may add a removed salesperson again.** `POST /v1/shops/{shopId}/staff` with their phone is `201` (`auth/staff-readd.json`) when the account is a salesperson's, belongs to no shop now, and was removed from a shop of this owner; `shopId` may be any shop of this owner. The `userId` is the same as before, so earlier records stay theirs. The name and temp PIN are the request's, and the PIN must be changed at first sign-in. Phones the removal blocked work again; a phone blocked otherwise stays blocked, and refresh tokens from before the removal stay revoked. Every other taken phone stays `409 phone_in_use` (`auth/errors/phone_in_use.json`): an owner's, a salesperson's who belongs to a shop now, and a person another owner removed. So do people removed before the server recorded removals.
@@ -57,6 +57,48 @@ ones before pushing.
 25. **Owner-only names in any spelling.** What a salesperson may not push, and what their pull hides (cost price, a line's cost at sale, a stock event's unit cost, the shop's Paystack payout fields), is matched on the field name lower-cased with `_` and `-` removed. Spelling a cost field `Unit_Cost_Pesewas` no longer gets past either check. The plan checks for owners (`set_costs`) still use the exact spellings of `OwnerOnly.java`.
 26. **Only the owner can restore a removed customer or debt, or reassign a stored debt.** Sending `deletedAt: null` for a stored tombstone or a different `customerId` for a stored debt is `owner_only` for a salesperson, regardless of the change's clock. A salesperson can still create the debt for their own credit sale and send `deletedAt: null` for a live record.
 27. **Known text fields reject JSON objects and arrays.** An affected sync record is `invalid` and the rest of the batch is stored. Staff creation rejects an object or array in `name` with HTTP 400.
+
+## Decisions (owner, 15 Dec 2026)
+28. **Receipt identity.** The text receipt shows the shop's address and phone number and a receipt number `{code}-{letter}-{number}`. The server stores the shop details, gives each phone its letter, and stores the receipt number. The app makes the 4-character `{code}` from the shop id and gives `{number}`. See "Receipt identity" below.
+
+## Receipt identity
+Three shapes (rules_global.receipt_identity):
+
+**1. Shop details** on the `shop` thing (`things/shop.json`), next to `name`:
+
+| Field | Type | Limit | Who writes | Who reads |
+|---|---|---|---|---|
+| `address` | string or null | 80 characters | owner only (`change_shop_settings`); a salesperson's push is `owner_only` | owner and salesperson, on pull |
+| `phone` | string or null | 20 characters | owner only, as above | owner and salesperson, on pull |
+
+- Both are optional. A shop that never had them pulls without the keys; read absent as null.
+- The server trims spaces at both ends, and an empty or blank value becomes `null`. Characters are counted after trimming, as Unicode characters (an emoji counts as one). Over the limit, or a number, object or array, makes the shop change `invalid` and stores nothing from it.
+- `phone` is the shop's number, stored as typed text. It has no country rule and no format check. It is not the owner's sign-in phone.
+- They merge field by field like every shop field and go in the Settings save's shop change.
+
+**2. Phone letter** in every session reply (register-shop, login, change-pin, recover-owner-pin, refresh) and in `POST /v1/shops`: each `shops[]` item has `phoneLetter`, one capital letter `A` to `Z`. It is this phone's letter in that shop (the `deviceId` the sign-in sent), for the owner and for a salesperson.
+
+```json
+"shops": [{ "id": "…a1", "name": "Ama's Provisions", "role": "owner", "phoneLetter": "A" }]
+```
+
+- The server gives the letter at the phone's first sign-in or refresh for the shop: the next free letter, in order. The phone that registers a shop gets `A`. For a shop that existed before 15 Dec 2026, the owner's most recently signed-in phone got `A`.
+- The same phone gets the same letter on every later sign-in, from any account of the shop (a shared phone has one letter). One phone in two shops may have a different letter in each.
+- Two phones of one shop never share a letter, also when they sign in at the same moment. A letter is never given again, even after its phone is removed or blocked.
+- Save it per shop and use it offline. Read it again from every session reply.
+- A 27th phone of a shop is refused at sign-in: `403 {"error": "too_many_phones"}` (`auth/errors/too_many_phones.json`). Nothing is kept for that sign-in. Phones that already have a letter keep signing in.
+
+**3. Receipt number** in a `transaction` payload: `receipt_no`.
+
+| Field | Type | Limit | Who writes | Who reads |
+|---|---|---|---|---|
+| `receipt_no` | string, or null or absent | 1 to 24 characters, `A`–`Z`, `a`–`z`, `0`–`9` and `-` only | the phone that saves the sale (owner or salesperson), in the payload, for example `"7QX2-A-0001"` | owner and salesperson, on pull, exactly as sent |
+
+- Sales made before have none: absent or `null` is fine.
+- Any other character (space, `_`, `/`, accents, other scripts), an empty string, more than 24 characters, or a number, object or array makes the event `invalid`, and the rest of the batch is stored.
+- The server does not build, check or make it unique. It plays no part in the cost stamp (decision 2). A salesperson's sale is stamped as before.
+- Events are immutable. A retried push of the same sale with the same `receipt_no` is accepted. The same id with a different `receipt_no` is `conflict`.
+- It is never written to the server's logs.
 
 ## Why access was lost
 All `403`. The server reads the database at every call, so the phone hears the reason on every later call, not only the first. The body is the code, a plain English `message`, and for `moved_shop` the shop the person belongs to now:
@@ -172,6 +214,8 @@ A `signature` payload is `{ targetType, targetId, method, source }`: `targetType
 Thing change: `{ id, shopId, kind, deviceId, at, changes: { field: value } }`. Merged field by field: the later `(at, deviceId)` wins, and an exact tie goes to the larger JSON value text. `deletedAt` is a field like any other, so a tombstone beats older updates, and only a newer explicit `deletedAt: null` restores a record. `updatedAt` is worked out by the server (the latest `at` over all fields). A debt's plan-start fields (`planStartDueDate`, `planStartCarryPesewas`, `planStartedAt`, `planStartAfterId`) are ordinary fields, merged one by one like the rest. Cache fields are stripped (and counted in a metric), not rejected: customer `totalDebtPesewas`; debt `amountPesewas`, `status`, `installmentsRemaining`, `totalInstallments`, `installmentPaymentCarryPesewas`, `nextDueDate`, `isInstallmentPlan` (and the old `total_owed`); product `onHandMilli`.
 
 A `shop` thing is the shop's own record, and its `id` must be the batch's `shopId`; with any other id it is rejected `invalid` (decision 22), also in a restore push.
+
+A shop thing can carry `address` and `phone`, the shop's details for the receipt (see "Receipt identity"). A transaction can carry `receipt_no` (same section).
 
 A shop thing can carry `requireItems`, the optional JSON boolean for “Salespeople must add items” (`things/shop.json`). The app treats an absent value as `false`. Only the owner can push this setting. Both owners and salespeople receive it on pull, and it merges by field clock. The server stores and syncs the setting without enforcing it on sales. An otherwise valid sale without items is accepted even if the shop's current value is `true`.
 
