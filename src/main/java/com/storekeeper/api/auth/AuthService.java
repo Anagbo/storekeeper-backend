@@ -145,6 +145,7 @@ public class AuthService {
                 // Nothing kept: the user row is rolled back with the transaction.
                 throw new RegistrationRefused("registration_failed");
             }
+            ShopCodes.ensure(c, shopId);
             Sql.update(c, "INSERT INTO membership (user_id, shop_id, role, created_at) VALUES (?, ?, 'owner', ?)",
                     userId, shopId, now);
             storeRecoveryCode(c, userId, code, now);
@@ -502,6 +503,8 @@ public class AuthService {
             Instant absoluteExpiresAt, Instant now, String recoveryCode) throws SQLException {
         // First, so a phone refused for want of a letter gets no token (the sign-in rolls back).
         List<AuthApi.Shop> shops = PhoneLetters.withLetters(c, access.shops(), deviceId, now);
+        // In the same transaction: a shop made before V20 gets its code at its next session reply.
+        ShopCodes.ensureAll(c, shops);
         Lifetime life = Lifetime.of(access.role());
         UUID family = familyId == null ? UUID.randomUUID() : familyId;
         Instant absolute = absoluteExpiresAt == null ? now.plus(life.absolute()) : absoluteExpiresAt;
@@ -561,13 +564,16 @@ public class AuthService {
                     shopId, shopName, country, now) == 0) {
                 throw new AuthFailure(409, "shop_exists");
             }
+            ShopCodes.ensure(c, shopId);
             Sql.update(c, "INSERT INTO membership (user_id, shop_id, role, created_at) VALUES (?, ?, 'owner', ?)",
                     ownerId, shopId, now);
             LOG.infof("owner %s added shop %s", ownerId, shopId);
             Access access = access(c, ownerId);
+            List<AuthApi.Shop> shops = PhoneLetters.withLetters(c, access.shops(), deviceId, now);
+            ShopCodes.ensureAll(c, shops);
             AccessTokens.Signed jwt = accessTokens.sign(ownerId, access.role(), access.shopIds(), deviceId);
             return new AuthApi.ShopAdded(shopId.toString(), jwt.token(), jwt.expiresAt().toEpochMilli(),
-                    access.shopIdTexts(), PhoneLetters.withLetters(c, access.shops(), deviceId, now));
+                    access.shopIdTexts(), shops);
         } catch (SQLException e) {
             throw new IllegalStateException("add shop failed", e);
         }
