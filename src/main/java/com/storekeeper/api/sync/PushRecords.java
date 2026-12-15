@@ -51,6 +51,13 @@ public final class PushRecords {
             "supplier", Set.of("name"));
     private static final Set<String> LINE_TEXT_FIELDS = Set.of("name");
 
+    /**
+     * The shop's optional receipt details (rules_global.receipt_identity), with their longest
+     * length in characters after trimming. Typed by the owner in Settings; the phone number is
+     * kept as typed text, with no country rule.
+     */
+    public static final Map<String, Integer> SHOP_DETAIL_LIMITS = Map.of("address", 80, "phone", 20);
+
     public static final String INVALID = "invalid";
     public static final String SHOP_NOT_ALLOWED = "shop_not_allowed";
     public static final String SHOP_MISMATCH = "shop_mismatch";
@@ -187,6 +194,9 @@ public final class PushRecords {
             }
             checkMoney(c);
             checkText(c, THING_TEXT_FIELDS.getOrDefault(kind, Set.of()));
+            if (kind.equals("shop")) {
+                tidyShopDetails(c);
+            }
             if (!RolePermissions.mayPushThing(caller.role(), kind, c)) {
                 throw new Rejected(RolePermissions.OWNER_ONLY);
             }
@@ -224,6 +234,32 @@ public final class PushRecords {
             }
         } else if (node.isTextual() && node.asText().indexOf('\0') >= 0) {
             throw new Rejected(INVALID);
+        }
+    }
+
+    /**
+     * The shop's {@code address} and {@code phone}, in place: null stays null, text is trimmed and
+     * an empty one becomes null. Anything but text or null, or text longer than its limit
+     * ({@link #SHOP_DETAIL_LIMITS}), is {@code invalid}. Called after {@link #checkText}.
+     */
+    static void tidyShopDetails(ObjectNode changes) {
+        for (Map.Entry<String, Integer> limit : SHOP_DETAIL_LIMITS.entrySet()) {
+            JsonNode v = changes.get(limit.getKey());
+            if (v == null || v.isNull()) {
+                continue;
+            }
+            if (!v.isTextual()) {
+                throw new Rejected(INVALID);
+            }
+            String text = v.asText().strip();
+            if (text.codePointCount(0, text.length()) > limit.getValue()) {
+                throw new Rejected(INVALID);
+            }
+            if (text.isEmpty()) {
+                changes.putNull(limit.getKey());
+            } else {
+                changes.put(limit.getKey(), text);
+            }
         }
     }
 
