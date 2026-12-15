@@ -26,8 +26,9 @@ import java.util.Set;
  *       things, as a whole.</li>
  * </ul>
  *
- * <p>A salesperson's own sale lines therefore come back without cost; the owner's device
- * estimates profit for such lines from the product's current cost.
+ * <p>A salesperson's own sale lines therefore come back without cost. The owner pulls them with
+ * the item cost the server held when it first received the sale ({@link SaleCostStamp}); a line
+ * whose item had no cost then stays without one, and the owner's device uses the current cost.
  */
 public final class OwnerOnly {
 

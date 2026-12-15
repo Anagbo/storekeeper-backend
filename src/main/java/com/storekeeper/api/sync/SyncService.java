@@ -36,6 +36,8 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -222,12 +224,15 @@ public class SyncService {
             // The role was checked with each record (owner_only); the plan of the shop's owner comes after.
             Plan plan = Plans.forShop(c, shopId);
             Sellers sellers = new Sellers(c, caller, shopId);
+            // A salesperson's sale lines get the item costs held now (SaleCostStamp); an owner's never.
+            boolean stamp = !caller.isOwner() && !rejectPushedRecords;
+            Map<String, Long> costs = stamp ? costsAtReceipt(c, shopId, events) : Map.of();
             for (Checked<Event> e : events) {
                 String reason = !e.ok() ? e.reason() : rejectPushedRecords ? DEV_FORCED_REJECTION
-                        : !restore && sellers.refuses(e.record()) && !identical(c, e.record())
+                        : !restore && sellers.refuses(e.record()) && !identical(c, e.record(), stamp)
                                 ? PushRecords.INVALID_SOLD_BY
-                        : !restore && outsidePlan(c, plan, e.record()) ? Plan.NOT_IN_PLAN
-                        : applyEvent(c, e.record());
+                        : !restore && outsidePlan(c, plan, e.record(), stamp) ? Plan.NOT_IN_PLAN
+                        : applyEvent(c, e.record(), stamp, costs);
                 record(e.id(), reason, accepted, rejected);
             }
             for (Checked<Thing> t : things) {
@@ -256,12 +261,12 @@ public class SyncService {
      * {@code set_costs} still accepts an event that is stored already, identical, so a retried push
      * of an earlier stock arrival is not refused.
      */
-    private boolean outsidePlan(Connection c, Plan plan, Event e) throws SQLException {
+    private boolean outsidePlan(Connection c, Plan plan, Event e, boolean stamp) throws SQLException {
         Set<Capability> needed = RolePermissions.neededForEvent(e.type(), e.reversalOf(), e.payload());
         if (plan.allows(needed)) {
             return false;
         }
-        return !onlyCostsMissing(plan, needed) || !identical(c, e);
+        return !onlyCostsMissing(plan, needed) || !identical(c, e, stamp);
     }
 
     /**
@@ -407,20 +412,23 @@ public class SyncService {
         }
     }
 
-    /** Returns null when accepted (new or identical), else the rejection reason. */
-    private String applyEvent(Connection c, Event e) throws SQLException {
+    /**
+     * Returns null when accepted (new or identical), else the rejection reason. A new event is
+     * stored with its sale lines stamped from {@code costs}; an event stored already is never changed.
+     */
+    private String applyEvent(Connection c, Event e, boolean stamp, Map<String, Long> costs) throws SQLException {
         countStripped(e.type(), DeviceOnly.strip(e.payload()));
         try (PreparedStatement ps = c.prepareStatement("""
                 INSERT INTO event (id, shop_id, device_id, actor_id, type, v, payload, created_at, reversal_of, sold_by,
                                    seq)
                 VALUES (?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?::uuid, ?, nextval('sync_seq'))
                 ON CONFLICT (id) DO NOTHING""")) {
-            bindEvent(ps, e, 1);
+            bindEvent(ps, stamp ? withCosts(e, costs) : e, 1);
             if (ps.executeUpdate() == 1) {
                 return null;
             }
         }
-        if (identical(c, e)) {
+        if (identical(c, e, stamp)) {
             return null;
         }
         LOG.warnf("rejected event %s for shop %s from device %s: id exists with different content",
@@ -429,9 +437,100 @@ public class SyncService {
     }
 
     /**
-     * True when this exact event is stored already. A repeat of an accepted push is accepted again,
-     * even if the seller it names has since left the phone's list.
+     * The current cost of every item a salesperson's sale lines in this push need, by the
+     * {@code productId} the lines use: one query for the whole push, read under the shop's lock.
+     * Only the shop's own items that are not deleted and hold a cost are in it.
      */
+    private Map<String, Long> costsAtReceipt(Connection c, UUID shopId, List<Checked<Event>> events)
+            throws SQLException {
+        Map<UUID, Set<String>> wanted = new HashMap<>();
+        for (Checked<Event> checked : events) {
+            Event e = checked.record();
+            if (!checked.ok() || !SaleCostStamp.applies(e.type(), e.reversalOf(), e.payload())) {
+                continue;
+            }
+            for (String productId : SaleCostStamp.productIdsToFill(e.payload().get(PushRecords.ITEMS_JSON).asText())) {
+                try {
+                    wanted.computeIfAbsent(UUID.fromString(productId), k -> new HashSet<>()).add(productId);
+                } catch (IllegalArgumentException notAnId) {
+                    // No item can have this id: the line keeps its empty snapshot.
+                }
+            }
+        }
+        if (wanted.isEmpty()) {
+            return Map.of();
+        }
+        metrics.counter("sync.push.cost.lookups").increment();
+        Map<String, Long> costs = new HashMap<>();
+        try (PreparedStatement ps = c.prepareStatement("""
+                SELECT id, data::text FROM thing
+                WHERE shop_id = ? AND kind = 'product' AND deleted_at IS NULL AND id = ANY(?)""")) {
+            ps.setObject(1, shopId);
+            ps.setArray(2, c.createArrayOf("uuid", wanted.keySet().toArray()));
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    ObjectNode data = (ObjectNode) mapper.readTree(rs.getString(2));
+                    Long cost = SaleCostStamp.cost(storedUnderAnySpelling(data, SaleCostStamp.ITEM_COST));
+                    if (cost != null) {
+                        wanted.get(rs.getObject(1, UUID.class)).forEach(productId -> costs.put(productId, cost));
+                    }
+                }
+            }
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("thing is not readable", e);
+        }
+        return costs;
+    }
+
+    /** The event with its sale lines stamped from {@code costs}; the same event when nothing is filled. */
+    private static Event withCosts(Event e, Map<String, Long> costs) {
+        if (costs.isEmpty() || !SaleCostStamp.applies(e.type(), e.reversalOf(), e.payload())) {
+            return e;
+        }
+        String lines = e.payload().get(PushRecords.ITEMS_JSON).asText();
+        String stamped = SaleCostStamp.stamp(lines, costs);
+        if (stamped.equals(lines)) {
+            return e;
+        }
+        ObjectNode payload = e.payload().deepCopy();
+        payload.put(PushRecords.ITEMS_JSON, stamped);
+        return new Event(e.id(), e.shopId(), e.deviceId(), e.actorId(), e.soldBy(), e.type(), e.v(), e.createdAt(),
+                e.reversalOf(), payload);
+    }
+
+    /**
+     * True when this event is stored already. A repeat of an accepted push is accepted again,
+     * even if the seller it names has since left the phone's list. With {@code stamp} (a
+     * salesperson's push) the stored sale may hold the snapshots it was stamped with when it was
+     * first received: the pushed lines are stamped with those same snapshots and then compared,
+     * so a retry matches whatever the item costs are now.
+     */
+    private boolean identical(Connection c, Event e, boolean stamp) throws SQLException {
+        if (identical(c, e)) {
+            return true;
+        }
+        if (!stamp || !SaleCostStamp.applies(e.type(), e.reversalOf(), e.payload())) {
+            return false;
+        }
+        String storedLines = null;
+        try (PreparedStatement ps = c.prepareStatement(
+                "SELECT payload->>'items_json' FROM event WHERE id = ? AND shop_id = ?")) {
+            ps.setObject(1, e.id());
+            ps.setObject(2, e.shopId());
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    storedLines = rs.getString(1);
+                }
+            }
+        }
+        if (storedLines == null) {
+            return false;
+        }
+        Event stamped = withCosts(e, SaleCostStamp.snapshots(storedLines));
+        return stamped != e && identical(c, stamped);
+    }
+
+    /** True when this exact event is stored already. */
     private boolean identical(Connection c, Event e) throws SQLException {
         DeviceOnly.strip(e.payload()); // as stored; stripping twice changes nothing
         try (PreparedStatement ps = c.prepareStatement("""

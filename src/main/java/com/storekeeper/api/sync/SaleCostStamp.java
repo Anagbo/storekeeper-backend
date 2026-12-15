@@ -29,6 +29,9 @@ public final class SaleCostStamp {
     /** The snapshot key, as the app writes it. */
     public static final String SNAPSHOT = "cost_at_sale_pesewas";
 
+    /** The item's cost in a product thing's data (any spelling of it is read as the same cost). */
+    public static final String ITEM_COST = "cost_price_pesewas";
+
     private static final Set<String> SNAPSHOT_SPELLINGS = OwnerOnly.LINE_FIELDS.get("transaction");
 
     private static final String PRODUCT_ID = "productId";
