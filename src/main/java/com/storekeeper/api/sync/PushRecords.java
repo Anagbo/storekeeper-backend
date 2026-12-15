@@ -140,6 +140,7 @@ public final class PushRecords {
             checkText(payload, EVENT_TEXT_FIELDS.getOrDefault(type, Set.of()));
             if (type.equals("transaction")) {
                 checkSaleLines(payload);
+                checkReceiptNumber(payload);
             }
             if (type.equals("signature")) {
                 checkSignature(payload);
@@ -233,6 +234,22 @@ public final class PushRecords {
                 checkText(v, Set.of());
             }
         } else if (node.isTextual() && node.asText().indexOf('\0') >= 0) {
+            throw new Rejected(INVALID);
+        }
+    }
+
+    /** A transaction's receipt number, given by the phone when the sale is saved; older sales have none. */
+    public static final String RECEIPT_NO = "receipt_no";
+
+    private static final java.util.regex.Pattern RECEIPT_NO_TEXT = java.util.regex.Pattern.compile("[A-Za-z0-9-]{1,24}");
+
+    /**
+     * {@code receipt_no} is absent, null, or 1 to 24 letters, digits and dashes; else {@code invalid}.
+     * Stored and returned as sent, to every role; it is not unique and plays no part in the cost stamp.
+     */
+    static void checkReceiptNumber(JsonNode payload) {
+        JsonNode v = payload.get(RECEIPT_NO);
+        if (v != null && !v.isNull() && !(v.isTextual() && RECEIPT_NO_TEXT.matcher(v.asText()).matches())) {
             throw new Rejected(INVALID);
         }
     }
