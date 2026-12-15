@@ -185,6 +185,14 @@ class ReceiptNumberTest {
     }
 
     @Test
+    void aTwoLetterPhoneLetterWithAFiveDigitCounterIsAccepted() {
+        ObjectNode e = sale(seller, null, "ABCD-AB-10000");
+        assertEquals(List.of(), reasons(push(sellerToken, e)));
+        assertEquals("ABCD-AB-10000", storedPayload(e).get("receipt_no").textValue());
+        assertEquals("ABCD-AB-10000", pulledPayload(ownerToken, e).get("receipt_no").textValue());
+    }
+
+    @Test
     void twentyFourCharactersAreAcceptedAndTwentyFiveRefused() {
         assertEquals(List.of(), reasons(push(ownerToken, sale(owner, null, "A".repeat(24)))));
         assertEquals(List.of("invalid"), reasons(push(sellerToken, sale(seller, null, "A".repeat(25)))));

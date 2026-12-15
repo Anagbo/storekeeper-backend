@@ -4,6 +4,7 @@ import static io.restassured.RestAssured.given;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.agroal.api.AgroalDataSource;
@@ -11,12 +12,15 @@ import io.quarkus.test.junit.QuarkusTest;
 import io.restassured.http.ContentType;
 import io.restassured.path.json.JsonPath;
 import jakarta.inject.Inject;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -27,8 +31,8 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 /**
- * rules_global.receipt_identity: the server gives each phone of a shop its own letter, A to Z,
- * returned as {@code shops[].phoneLetter} in every session reply.
+ * rules_global.receipt_identity: the server gives each phone of a shop its own letter, A to Z
+ * then AA to ZZ (702 phones), returned as {@code shops[].phoneLetter} in every session reply.
  */
 @QuarkusTest
 class PhoneLetterTest {
@@ -125,15 +129,72 @@ class PhoneLetterTest {
         assertEquals("C", letter(login(o, UUID.randomUUID()), o.shopId));
     }
 
-    @Test
-    void the27thPhoneIsRefusedAndNotKept() throws SQLException {
-        AuthClient.Owner o = client.newOwner();
+    /** Gives the letters at indexes {@code from} to {@code to} (inclusive), but not {@code skip}, to new phones of the shop. */
+    void take(UUID shopId, int from, int to, Set<String> skip) throws SQLException {
         try (Connection c = database.getConnection()) {
-            for (char l = 'B'; l <= 'Z'; l++) {
+            c.setAutoCommit(false);
+            Instant now = Instant.now();
+            for (int i = from; i <= to; i++) {
+                String l = PhoneLetters.letterAt(i);
+                if (skip.contains(l)) {
+                    continue;
+                }
+                UUID id = UUID.randomUUID();
+                Sql.update(c, "INSERT INTO device (id, name, registered_at) VALUES (?, 'phone', ?)", id, now);
                 Sql.update(c, "INSERT INTO phone_letter (shop_id, device_id, letter) VALUES (?, ?, ?)",
-                        o.shopId, device(), String.valueOf(l));
+                        shopId, id, l);
+            }
+            c.commit();
+        }
+    }
+
+    @Test
+    void the27thPhoneGetsAA() throws SQLException {
+        AuthClient.Owner o = client.newOwner();
+        take(o.shopId, 1, 25, Set.of());
+        assertEquals("AA", letter(login(o, UUID.randomUUID()), o.shopId));
+        assertEquals("AB", letter(login(o, UUID.randomUUID()), o.shopId));
+        assertEquals("A", letter(login(o, o.deviceId), o.shopId));
+    }
+
+    @Test
+    void theColumnTakesOneOrTwoUppercaseLettersOnly() throws SQLException {
+        AuthClient.Owner o = client.newOwner();
+        UUID ok = device();
+        try (Connection c = database.getConnection()) {
+            Sql.update(c, "INSERT INTO phone_letter (shop_id, device_id, letter) VALUES (?, ?, 'ZZ')", o.shopId, ok);
+            for (String bad : List.of("AAA", "a", "Ab", "", "1", "A-")) {
+                UUID phone = device();
+                SQLException e = assertThrows(SQLException.class, () -> Sql.update(c,
+                        "INSERT INTO phone_letter (shop_id, device_id, letter) VALUES (?, ?, ?)", o.shopId, phone, bad),
+                        bad);
+                assertEquals("23514", e.getSQLState(), bad);
             }
         }
+    }
+
+    @Test
+    void v19sBackfillStillGivesAToTheOwnersLatestPhone() throws Exception {
+        AuthClient.Owner o = client.newOwner();
+        UUID latest = UUID.randomUUID();
+        login(o, latest);
+        String v19;
+        try (InputStream in = getClass().getClassLoader().getResourceAsStream("db/migration/V19__phone_letter.sql")) {
+            v19 = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        int from = v19.indexOf("SELECT DISTINCT ON");
+        String backfill = v19.substring(from, v19.indexOf(';', from));
+        try (Connection c = database.getConnection()) {
+            List<String> rows = Sql.list(c, "SELECT device_id::text || ' ' || letter FROM (" + backfill
+                    + ") b (shop_id, device_id, letter) WHERE b.shop_id = ?", rs -> rs.getString(1), o.shopId);
+            assertEquals(List.of(latest + " A"), rows);
+        }
+    }
+
+    @Test
+    void the703rdPhoneIsRefusedAndNotKept() throws SQLException {
+        AuthClient.Owner o = client.newOwner();
+        take(o.shopId, 1, PhoneLetters.MAX_PHONES - 1, Set.of());
         ObjectNode f = AuthContractTest.load("errors/too_many_phones.json");
         ObjectNode req = AuthContractTest.request(f, AuthApi.Login.class);
         UUID refused = UUID.randomUUID();
@@ -173,6 +234,38 @@ class PhoneLetterTest {
             assertEquals("C", other.get(10, TimeUnit.SECONDS));
         } finally {
             pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void twoPhonesAtOnceWhenOnlyAZAndBAAreFreeGetOneEach() throws Exception {
+        AuthClient.Owner o = client.newOwner();
+        take(o.shopId, 1, PhoneLetters.MAX_PHONES - 1, Set.of("AZ", "BA"));
+        List<UUID> phones = List.of(device(), device());
+        ExecutorService pool = Executors.newFixedThreadPool(phones.size());
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            List<Future<String>> letters = new ArrayList<>();
+            for (UUID phone : phones) {
+                letters.add(pool.submit(() -> {
+                    start.await();
+                    try (Connection c = database.getConnection()) {
+                        return PhoneLetters.letter(c, o.shopId, phone, Instant.now());
+                    }
+                }));
+            }
+            start.countDown();
+            TreeSet<String> got = new TreeSet<>();
+            for (Future<String> l : letters) {
+                got.add(l.get(30, TimeUnit.SECONDS));
+            }
+            assertEquals(new TreeSet<>(List.of("AZ", "BA")), got);
+        } finally {
+            pool.shutdownNow();
+        }
+        UUID third = device();
+        try (Connection c = database.getConnection()) {
+            assertThrows(PhoneLetters.TooManyPhones.class, () -> PhoneLetters.letter(c, o.shopId, third, Instant.now()));
         }
     }
 
