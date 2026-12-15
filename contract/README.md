@@ -26,7 +26,7 @@ ones before pushing.
 ## Decisions (owner, 2 Dec 2026)
 6. **The owner's phone id is the owner's user id.** `register-shop` sends `userId`, the id the phone already writes as `actorId` on its records, and the server keeps it as the user id. It must be a full UUID (`400 invalid_userId`) that no user has (`409 user_id_taken`). A salesperson's user id is made by the server.
 7. **One account, one role.** An account is an owner or a salesperson, never both, and a salesperson belongs to exactly one shop. Adding a salesperson with a phone that already has an account (an owner's included) is `409 phone_in_use`; signing up as owner with a salesperson's phone is `409 registration_failed`. The database enforces both rules.
-8. **Shops list.** Every sign-in and refresh returns `shops: [{ id, name, role, phoneLetter }]` next to `shopIds` (same shops, same order). `POST /v1/shops` returns an access token that already covers the new shop. `phoneLetter` was added on 15 Dec 2026 (decision 28).
+8. **Shops list.** Every sign-in and refresh returns `shops: [{ id, name, role, phoneLetter, shopCode }]` next to `shopIds` (same shops, same order). `POST /v1/shops` returns an access token that already covers the new shop. `phoneLetter` and `shopCode` were added on 15 Dec 2026 (decisions 28 and 29).
 
 ## Decisions (owner, 4 Dec 2026)
 9. **An owner may add a removed salesperson again.** `POST /v1/shops/{shopId}/staff` with their phone is `201` (`auth/staff-readd.json`) when the account is a salesperson's, belongs to no shop now, and was removed from a shop of this owner; `shopId` may be any shop of this owner. The `userId` is the same as before, so earlier records stay theirs. The name and temp PIN are the request's, and the PIN must be changed at first sign-in. Phones the removal blocked work again; a phone blocked otherwise stays blocked, and refresh tokens from before the removal stay revoked. Every other taken phone stays `409 phone_in_use` (`auth/errors/phone_in_use.json`): an owner's, a salesperson's who belongs to a shop now, and a person another owner removed. So do people removed before the server recorded removals.
@@ -59,10 +59,11 @@ ones before pushing.
 27. **Known text fields reject JSON objects and arrays.** An affected sync record is `invalid` and the rest of the batch is stored. Staff creation rejects an object or array in `name` with HTTP 400.
 
 ## Decisions (owner, 15 Dec 2026)
-28. **Receipt identity.** The text receipt shows the shop's address and phone number and a receipt number `{code}-{letter}-{number}`. The server stores the shop details, gives each phone its letter, and stores the receipt number. The app makes the 4-character `{code}` from the shop id and gives `{number}`. See "Receipt identity" below.
+28. **Receipt identity.** The text receipt shows the shop's address and phone number and a receipt number `{code}-{letter}-{number}`. The server stores the shop details, gives each phone its letter, gives each shop its code, and stores the receipt number. The app gives `{number}`. See "Receipt identity" below.
+29. **The server gives the shop code.** The 4-character `{code}` is no longer made by the app from the shop id: two shops could get the same one. The server gives every shop a code that no other shop has (a database rule) and never changes it: `shops[].shopCode`. See "Receipt identity" below.
 
 ## Receipt identity
-Three shapes (rules_global.receipt_identity):
+Four shapes (rules_global.receipt_identity):
 
 **1. Shop details** on the `shop` thing (`things/shop.json`), next to `name`:
 
@@ -79,8 +80,8 @@ Three shapes (rules_global.receipt_identity):
 **2. Phone letter** in every session reply (register-shop, login, change-pin, recover-owner-pin, refresh) and in `POST /v1/shops`: each `shops[]` item has `phoneLetter`, one or two capital letters (`[A-Z]{1,2}`): `A` to `Z`, then `AA` to `ZZ`. It is this phone's letter in that shop (the `deviceId` the sign-in sent), for the owner and for a salesperson.
 
 ```json
-"shops": [{ "id": "…a1", "name": "Ama's Provisions", "role": "owner", "phoneLetter": "A" }]
-"shops": [{ "id": "…a1", "name": "Ama's Provisions", "role": "owner", "phoneLetter": "AB" }]
+"shops": [{ "id": "…a1", "name": "Ama's Provisions", "role": "owner", "phoneLetter": "A", "shopCode": "K7M2" }]
+"shops": [{ "id": "…a1", "name": "Ama's Provisions", "role": "owner", "phoneLetter": "AB", "shopCode": "K7M2" }]
 ```
 
 (`auth/refresh.json` shows a two-letter one.)
@@ -91,7 +92,14 @@ Three shapes (rules_global.receipt_identity):
 - Save it per shop and use it offline. Read it again from every session reply.
 - A 703rd phone of a shop is refused at sign-in: `403 {"error": "too_many_phones"}` (`auth/errors/too_many_phones.json`). Nothing is kept for that sign-in. Phones that already have a letter keep signing in.
 
-**3. Receipt number** in a `transaction` payload: `receipt_no`.
+**3. Shop code** in the same replies, next to `phoneLetter`: each `shops[]` item has `shopCode`, a string of exactly 4 characters from the 32-symbol alphabet `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` (capital letters without `I` and `O`, digits `2` to `9`; never lowercase, `0` or `1`). It is the `{code}` of that shop's receipt numbers.
+
+- Server-owned. The server picks it at random and a database rule makes it unique across all shops. It is the same for every phone and every role (owner and salesperson) of the shop.
+- It never changes once given. A new shop gets it when it is created (`register-shop`, `POST /v1/shops`). A shop made before 15 Dec 2026 gets it at its first session reply after that (sign-in or refresh, of any role), and keeps it.
+- The client cannot set it. It is not a field of the `shop` thing: a `shopCode` (or any other field) sent in a shop change does not touch it. Such a field is kept in the synced shop data like any other field the server does not know, and the owner-only rule still applies (a salesperson's shop push is `owner_only`).
+- Save it per shop and use it offline. Read it from every session reply.
+
+**4. Receipt number** in a `transaction` payload: `receipt_no`.
 
 | Field | Type | Limit | Who writes | Who reads |
 |---|---|---|---|---|
