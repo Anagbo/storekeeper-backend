@@ -1,11 +1,12 @@
--- V19: each phone of a shop has a letter, A to Z, for its receipt numbers
--- (rules_global.receipt_identity). The server gives it at the phone's first sign-in for the
--- shop, so two phones of one shop never share a letter, even while both are offline.
+-- V19: each phone of a shop has a letter for its receipt numbers (rules_global.receipt_identity):
+-- A to Z, then two letters AA, AB ... AZ, BA ... ZZ, so at most 702 phones per shop. The server
+-- gives it at the phone's first sign-in for the shop, so two phones of one shop never share a
+-- letter, even while both are offline.
 -- Rows are never deleted: a removed phone keeps its letter and no other phone gets it.
 CREATE TABLE phone_letter (
     shop_id     uuid        NOT NULL REFERENCES shop (id),
     device_id   uuid        NOT NULL REFERENCES device (id),
-    letter      text        NOT NULL CHECK (letter ~ '^[A-Z]$'),
+    letter      text        NOT NULL CHECK (letter ~ '^[A-Z]{1,2}$'),
     assigned_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (shop_id, device_id),
     CONSTRAINT phone_letter_shop_letter_key UNIQUE (shop_id, letter)

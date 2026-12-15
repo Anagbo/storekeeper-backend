@@ -15,7 +15,8 @@ import java.util.UUID;
 import org.jboss.logging.Logger;
 
 /**
- * The letter of a phone in a shop, A to Z, for its receipt numbers (rules_global.receipt_identity).
+ * The letter of a phone in a shop, A to Z then AA to ZZ (702 in all), for its receipt numbers
+ * (rules_global.receipt_identity).
  * Given by the server at the phone's first sign-in for the shop (the owner's phone of a new shop
  * is first, so it gets A), the same one on every later sign-in, and never given to another phone
  * of the shop, also after the phone is removed.
@@ -31,9 +32,33 @@ final class PhoneLetters {
     /** 403 when every letter of the shop is taken. */
     static final String TOO_MANY_PHONES = "too_many_phones";
 
-    static final int MAX_PHONES = 26;
+    /** A to Z, then AA to ZZ. */
+    static final int MAX_PHONES = 26 + 26 * 26;
 
     private PhoneLetters() {
+    }
+
+    /** The letter at {@code index} (0 to 701) in the order A, B ... Z, AA, AB ... AZ, BA ... ZZ. */
+    static String letterAt(int index) {
+        if (index < 0 || index >= MAX_PHONES) {
+            throw new IllegalArgumentException("letter index " + index);
+        }
+        if (index < 26) {
+            return String.valueOf((char) ('A' + index));
+        }
+        int two = index - 26;
+        return new String(new char[] {(char) ('A' + two / 26), (char) ('A' + two % 26)});
+    }
+
+    /** The first letter not in {@code taken}, in the order of {@link #letterAt}; null when all 702 are taken. */
+    static String nextLetter(Set<String> taken) {
+        for (int i = 0; i < MAX_PHONES; i++) {
+            String l = letterAt(i);
+            if (!taken.contains(l)) {
+                return l;
+            }
+        }
+        return null;
     }
 
     /**
@@ -66,14 +91,11 @@ final class PhoneLetters {
             if (held != null) {
                 return held;
             }
+            // Only a phone without a letter gets here (once per phone and shop), so reading the
+            // shop's letters (at most 702 short rows) is not a cost of every sign-in.
             Set<String> used = new HashSet<>(Sql.list(c, "SELECT letter FROM phone_letter WHERE shop_id = ?",
                     rs -> rs.getString(1), shopId));
-            String next = null;
-            for (char l = 'A'; l <= 'Z' && next == null; l++) {
-                if (!used.contains(String.valueOf(l))) {
-                    next = String.valueOf(l);
-                }
-            }
+            String next = nextLetter(used);
             if (next == null) {
                 LOG.infof("device %s refused in shop %s: all %d phone letters are taken", deviceId, shopId,
                         MAX_PHONES);
