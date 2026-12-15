@@ -116,11 +116,17 @@ public final class AuthApi {
     /**
      * A shop the user may use now. The name is the one synced from the phones, else the registered
      * one. {@code phoneLetter} is this phone's letter in the shop, for receipt numbers: one or two
-     * uppercase letters, A to Z then AA to ZZ.
+     * uppercase letters, A to Z then AA to ZZ. {@code shopCode} is the shop's code for receipt
+     * numbers: 4 symbols of A to Z without I and O and 2 to 9, given by the server, unique across
+     * shops and never changed.
      */
-    public record Shop(String id, String name, String role, String phoneLetter) {
+    public record Shop(String id, String name, String role, String phoneLetter, String shopCode) {
         Shop withPhoneLetter(String letter) {
-            return new Shop(id, name, role, letter);
+            return new Shop(id, name, role, letter, shopCode);
+        }
+
+        Shop withShopCode(String code) {
+            return new Shop(id, name, role, phoneLetter, code);
         }
     }
 

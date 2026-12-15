@@ -21,7 +21,7 @@
     "limits": {},
     "planId": "pilot",
     "shopIds": ["0193a8c0-0000-7000-8000-0000000000a1"],
-    "shops": [{ "id": "0193a8c0-0000-7000-8000-0000000000a1", "name": "Ama's Provisions", "role": "owner", "phoneLetter": "A" }],
+    "shops": [{ "id": "0193a8c0-0000-7000-8000-0000000000a1", "name": "Ama's Provisions", "role": "owner", "phoneLetter": "A", "shopCode": "K7M2" }],
     "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
     "needsRecoveryCode": false
   }

@@ -3,6 +3,7 @@ package com.storekeeper.api.auth;
 import java.security.SecureRandom;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.random.RandomGenerator;
@@ -50,11 +51,13 @@ final class ShopCodes {
         return new String(code);
     }
 
-    /** Gives each of {@code shops} its code where it has none (in the order given: by shop id). */
-    static void ensureAll(Connection c, List<AuthApi.Shop> shops) throws SQLException {
+    /** {@code shops} with each shop's code, given now where it has none (in the order given: by shop id). */
+    static List<AuthApi.Shop> withCodes(Connection c, List<AuthApi.Shop> shops) throws SQLException {
+        List<AuthApi.Shop> out = new ArrayList<>(shops.size());
         for (AuthApi.Shop s : shops) {
-            ensure(c, UUID.fromString(s.id()));
+            out.add(s.withShopCode(ensure(c, UUID.fromString(s.id()))));
         }
+        return out;
     }
 
     /** The shop's code, given now if it has none. */

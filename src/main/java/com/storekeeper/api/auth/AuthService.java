@@ -502,9 +502,8 @@ public class AuthService {
     private Session issue(Connection c, UUID tokenId, UUID userId, Access access, UUID deviceId, UUID familyId,
             Instant absoluteExpiresAt, Instant now, String recoveryCode) throws SQLException {
         // First, so a phone refused for want of a letter gets no token (the sign-in rolls back).
-        List<AuthApi.Shop> shops = PhoneLetters.withLetters(c, access.shops(), deviceId, now);
         // In the same transaction: a shop made before V20 gets its code at its next session reply.
-        ShopCodes.ensureAll(c, shops);
+        List<AuthApi.Shop> shops = ShopCodes.withCodes(c, PhoneLetters.withLetters(c, access.shops(), deviceId, now));
         Lifetime life = Lifetime.of(access.role());
         UUID family = familyId == null ? UUID.randomUUID() : familyId;
         Instant absolute = absoluteExpiresAt == null ? now.plus(life.absolute()) : absoluteExpiresAt;
@@ -569,8 +568,8 @@ public class AuthService {
                     ownerId, shopId, now);
             LOG.infof("owner %s added shop %s", ownerId, shopId);
             Access access = access(c, ownerId);
-            List<AuthApi.Shop> shops = PhoneLetters.withLetters(c, access.shops(), deviceId, now);
-            ShopCodes.ensureAll(c, shops);
+            List<AuthApi.Shop> shops = ShopCodes.withCodes(c,
+                    PhoneLetters.withLetters(c, access.shops(), deviceId, now));
             AccessTokens.Signed jwt = accessTokens.sign(ownerId, access.role(), access.shopIds(), deviceId);
             return new AuthApi.ShopAdded(shopId.toString(), jwt.token(), jwt.expiresAt().toEpochMilli(),
                     access.shopIdTexts(), shops);
@@ -1060,7 +1059,7 @@ public class AuthService {
                                         WHERE t.shop_id = s.id AND t.id = s.id AND t.kind = 'shop'), ''), s.name) AS name
                 FROM membership m JOIN shop s ON s.id = m.shop_id
                 WHERE m.user_id = ? ORDER BY s.id""",
-                rs -> new AuthApi.Shop(rs.getString("id"), rs.getString("name"), rs.getString("role"), null),
+                rs -> new AuthApi.Shop(rs.getString("id"), rs.getString("name"), rs.getString("role"), null, null),
                 userId);
         return shops.isEmpty() ? null
                 : new Access(Role.fromClaim(shops.get(0).role()).orElseThrow(), shops);
