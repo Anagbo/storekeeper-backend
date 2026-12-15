@@ -500,6 +500,8 @@ public class AuthService {
 
     private Session issue(Connection c, UUID tokenId, UUID userId, Access access, UUID deviceId, UUID familyId,
             Instant absoluteExpiresAt, Instant now, String recoveryCode) throws SQLException {
+        // First, so a phone refused for want of a letter gets no token (the sign-in rolls back).
+        List<AuthApi.Shop> shops = PhoneLetters.withLetters(c, access.shops(), deviceId, now);
         Lifetime life = Lifetime.of(access.role());
         UUID family = familyId == null ? UUID.randomUUID() : familyId;
         Instant absolute = absoluteExpiresAt == null ? now.plus(life.absolute()) : absoluteExpiresAt;
@@ -519,7 +521,7 @@ public class AuthService {
         Plan plan = Plans.forUser(c, userId);
         return new Session(jwt.token(), jwt.expiresAt().toEpochMilli(), raw, expires.toEpochMilli(),
                 userId.toString(), name, access.role().claim(), plan.effectiveNames(access.role()),
-                plan.sortedLimits(), plan.planId(), access.shopIdTexts(), access.shops(),
+                plan.sortedLimits(), plan.planId(), access.shopIdTexts(), shops,
                 deviceId.toString(), recoveryCode, needsCode);
     }
 
@@ -565,7 +567,7 @@ public class AuthService {
             Access access = access(c, ownerId);
             AccessTokens.Signed jwt = accessTokens.sign(ownerId, access.role(), access.shopIds(), deviceId);
             return new AuthApi.ShopAdded(shopId.toString(), jwt.token(), jwt.expiresAt().toEpochMilli(),
-                    access.shopIdTexts(), access.shops());
+                    access.shopIdTexts(), PhoneLetters.withLetters(c, access.shops(), deviceId, now));
         } catch (SQLException e) {
             throw new IllegalStateException("add shop failed", e);
         }
@@ -1052,7 +1054,8 @@ public class AuthService {
                                         WHERE t.shop_id = s.id AND t.id = s.id AND t.kind = 'shop'), ''), s.name) AS name
                 FROM membership m JOIN shop s ON s.id = m.shop_id
                 WHERE m.user_id = ? ORDER BY s.id""",
-                rs -> new AuthApi.Shop(rs.getString("id"), rs.getString("name"), rs.getString("role")), userId);
+                rs -> new AuthApi.Shop(rs.getString("id"), rs.getString("name"), rs.getString("role"), null),
+                userId);
         return shops.isEmpty() ? null
                 : new Access(Role.fromClaim(shops.get(0).role()).orElseThrow(), shops);
     }

@@ -14,8 +14,8 @@
     "accessExpiresAt": 1796026500000,
     "shopIds": ["0193a8c0-0000-7000-8000-0000000000a1", "0193a8c0-0000-7000-8000-0000000000a2"],
     "shops": [
-      { "id": "0193a8c0-0000-7000-8000-0000000000a1", "name": "Ama's Provisions", "role": "owner" },
-      { "id": "0193a8c0-0000-7000-8000-0000000000a2", "name": "Ama's Provisions Kejetia", "role": "owner" }
+      { "id": "0193a8c0-0000-7000-8000-0000000000a1", "name": "Ama's Provisions", "role": "owner", "phoneLetter": "A" },
+      { "id": "0193a8c0-0000-7000-8000-0000000000a2", "name": "Ama's Provisions Kejetia", "role": "owner", "phoneLetter": "A" }
     ]
   }
 }

@@ -113,8 +113,14 @@ public final class AuthApi {
         }
     }
 
-    /** A shop the user may use now. The name is the one synced from the phones, else the registered one. */
-    public record Shop(String id, String name, String role) {
+    /**
+     * A shop the user may use now. The name is the one synced from the phones, else the registered
+     * one. {@code phoneLetter} is this phone's letter in the shop, A to Z, for receipt numbers.
+     */
+    public record Shop(String id, String name, String role, String phoneLetter) {
+        Shop withPhoneLetter(String letter) {
+            return new Shop(id, name, role, letter);
+        }
     }
 
     /** A shop was added: an access token that already covers it (the refresh token stays as it is). */
