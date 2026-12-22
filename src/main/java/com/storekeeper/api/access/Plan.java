@@ -58,8 +58,16 @@ public record Plan(String planId, Set<Capability> allowed, Map<String, Long> lim
 
     /** Effective capabilities as wire names, in the order of {@link Capability}. */
     public List<String> effectiveNames(Role role) {
-        Set<Capability> e = effective(role);
-        return Arrays.stream(Capability.values()).filter(e::contains).map(Capability::wireName).toList();
+        return names(effective(role));
+    }
+
+    /** What the plan allows before the role is applied, as wire names in the order of {@link Capability}. */
+    public List<String> allowedNames() {
+        return names(allowed);
+    }
+
+    private static List<String> names(Set<Capability> of) {
+        return Arrays.stream(Capability.values()).filter(of::contains).map(Capability::wireName).toList();
     }
 
     /** The limits sorted by name, for the session reply. */

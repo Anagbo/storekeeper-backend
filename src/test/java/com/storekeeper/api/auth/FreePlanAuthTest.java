@@ -5,6 +5,7 @@ import static com.storekeeper.api.auth.PlansAuthTest.addStaff;
 import static com.storekeeper.api.auth.PlansAuthTest.assertSession;
 import static com.storekeeper.api.auth.PlansAuthTest.owner;
 import static org.hamcrest.Matchers.equalTo;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.storekeeper.api.access.TestPlans;
 import io.quarkus.test.junit.QuarkusTest;
@@ -37,6 +38,26 @@ class FreePlanAuthTest {
         // A salesperson's role never had the five; sell, debts and receiving stock stay.
         assertSession(client.refresh(s.refresh, s.deviceId).statusCode(200).extract().jsonPath().getMap(""),
                 "salesperson", PlansAuthTest.SALESPERSON, FREE_LIMITS, "free");
+    }
+
+    /** The next refresh after a plan change carries the new plan's own list, for both roles and both ways. */
+    @Test
+    void thePlansOwnListFollowsAPlanChangeAtTheNextRefresh() {
+        StaffFixture s = StaffFixture.create(client);
+        Map<String, Object> ownerSession = s.owner.session;
+        String staffRefresh = s.refresh;
+        for (String plan : List.of("pilot", "free", "paid")) {
+            TestPlans.put(owner(s.owner), plan);
+            List<String> expected = plan.equals("free") ? FREE_OWNER : PlansAuthTest.ALL;
+            ownerSession = client.refresh((String) ownerSession.get("refreshToken"), s.owner.deviceId)
+                    .statusCode(200).extract().jsonPath().getMap("");
+            assertEquals(expected, ownerSession.get("planCapabilities"), "owner on " + plan);
+            Map<String, Object> staff = client.refresh(staffRefresh, s.deviceId).statusCode(200)
+                    .extract().jsonPath().getMap("");
+            staffRefresh = (String) staff.get("refreshToken");
+            assertEquals(expected, staff.get("planCapabilities"), "salesperson on " + plan);
+            assertEquals(PlansAuthTest.SALESPERSON, staff.get("capabilities"), "salesperson on " + plan);
+        }
     }
 
     @Test

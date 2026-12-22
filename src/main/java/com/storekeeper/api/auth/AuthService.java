@@ -523,7 +523,7 @@ public class AuthService {
         Plan plan = Plans.forUser(c, userId);
         return new Session(jwt.token(), jwt.expiresAt().toEpochMilli(), raw, expires.toEpochMilli(),
                 userId.toString(), name, access.role().claim(), plan.effectiveNames(access.role()),
-                plan.sortedLimits(), plan.planId(), access.shopIdTexts(), shops,
+                plan.sortedLimits(), plan.allowedNames(), plan.planId(), access.shopIdTexts(), shops,
                 deviceId.toString(), recoveryCode, needsCode);
     }
 

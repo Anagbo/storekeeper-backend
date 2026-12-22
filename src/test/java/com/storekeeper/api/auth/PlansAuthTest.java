@@ -75,6 +75,25 @@ class PlansAuthTest {
         }
     }
 
+    /** planCapabilities is the owner's plan before the role: the same list for the owner and a salesperson. */
+    @Test
+    void everySessionReplyCarriesThePlansOwnListForEveryRole() {
+        StaffFixture s = StaffFixture.create(client);
+        Map<String, Object> staff = client.login(s.phone, StaffFixture.NEW_PIN, s.deviceId).statusCode(200)
+                .extract().jsonPath().getMap("");
+        assertEquals(ALL, staff.get("planCapabilities"), "salesperson login");
+        assertEquals(SALESPERSON, staff.get("capabilities"), "role AND plan, as before: neither look");
+        assertEquals(ALL, client.refresh(s.refresh, s.deviceId).statusCode(200).extract().path("planCapabilities"),
+                "salesperson refresh");
+        assertEquals(ALL, s.owner.session.get("planCapabilities"), "register-shop");
+        assertEquals(ALL, client.login(s.owner.phone, AuthClient.PIN, s.owner.deviceId).statusCode(200)
+                .extract().path("planCapabilities"), "owner login");
+        assertEquals(ALL, client.refresh(s.owner.refresh(), s.owner.deviceId).statusCode(200)
+                .extract().path("planCapabilities"), "owner refresh");
+        assertEquals(ALL, client.recover(s.owner.phone, (String) s.owner.session.get("recoveryCode"), "551234",
+                UUID.randomUUID()).statusCode(200).extract().path("planCapabilities"), "recover-owner-pin");
+    }
+
     /** A refresh as older phones send it (no deviceId) still works and still carries role. */
     @Test
     void anOldStyleRequestStillWorks() {

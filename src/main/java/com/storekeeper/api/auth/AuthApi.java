@@ -146,12 +146,15 @@ public final class AuthApi {
      * support reset), so the app prompts them to make one.
      * {@code capabilities} are what the person may do now (role AND plan), {@code limits} the
      * plan's limits that are set ({@code {}} for the pilot plan) and {@code planId} the plan of
-     * the owner; {@code role} stays for older phones. All read again on every refresh.
+     * the owner; {@code role} stays for older phones. {@code planCapabilities} are what the shop
+     * owner's plan allows before the role is applied, the same list for the owner and every
+     * salesperson: the app asks it what the shop may show, never what this person may do.
+     * All read again on every refresh.
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Session(String accessToken, long accessExpiresAt, String refreshToken, long refreshExpiresAt,
             String userId, String name, String role, List<String> capabilities, Map<String, Long> limits,
-            String planId, List<String> shopIds, List<Shop> shops, String deviceId,
+            List<String> planCapabilities, String planId, List<String> shopIds, List<Shop> shops, String deviceId,
             String recoveryCode,
             Boolean needsRecoveryCode) {
         @Override
