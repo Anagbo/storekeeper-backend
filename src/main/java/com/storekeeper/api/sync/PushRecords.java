@@ -58,6 +58,12 @@ public final class PushRecords {
      */
     public static final Map<String, Integer> SHOP_DETAIL_LIMITS = Map.of("address", 80, "phone", 20);
 
+    /** The shop's optional looks: a short key each, such as {@code mint}. The server does not know the keys. */
+    public static final List<String> SHOP_LOOK_FIELDS = List.of("appPalette", "exportLook");
+
+    /** The longest look key, in characters. */
+    public static final int MAX_LOOK_LENGTH = 32;
+
     public static final String INVALID = "invalid";
     public static final String SHOP_NOT_ALLOWED = "shop_not_allowed";
     public static final String SHOP_MISMATCH = "shop_mismatch";
@@ -197,6 +203,7 @@ public final class PushRecords {
             checkText(c, THING_TEXT_FIELDS.getOrDefault(kind, Set.of()));
             if (kind.equals("shop")) {
                 tidyShopDetails(c);
+                checkShopLooks(c);
             }
             if (!RolePermissions.mayPushThing(caller.role(), kind, c)) {
                 throw new Rejected(RolePermissions.OWNER_ONLY);
@@ -276,6 +283,26 @@ public final class PushRecords {
                 changes.putNull(limit.getKey());
             } else {
                 changes.put(limit.getKey(), text);
+            }
+        }
+    }
+
+    /**
+     * The shop's {@code appPalette} and {@code exportLook}: absent, null (clears it) or text of 1 to
+     * {@link #MAX_LOOK_LENGTH} characters with no control character; else {@code invalid}. Stored as
+     * sent. The plan is deliberately not checked: a look is cosmetic, the app hides one the plan does
+     * not allow, and a refusal would refuse the whole shop change, a new shop name in it too.
+     */
+    static void checkShopLooks(JsonNode changes) {
+        for (String field : SHOP_LOOK_FIELDS) {
+            JsonNode v = changes.get(field);
+            if (v == null || v.isNull()) {
+                continue;
+            }
+            String text = v.isTextual() ? v.asText() : "";
+            if (text.isEmpty() || text.codePointCount(0, text.length()) > MAX_LOOK_LENGTH
+                    || text.codePoints().anyMatch(Character::isISOControl)) {
+                throw new Rejected(INVALID);
             }
         }
     }
