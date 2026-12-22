@@ -129,6 +129,7 @@ The phone's own seller endpoints (`/v1/device/sellers...`) give no reason, only 
 | `role` | string | always | `owner` or `salesperson` |
 | `capabilities` | string[] | always | what the person may do now: the role's AND the plan's (below) |
 | `limits` | object | always | the plan's limits that are set, name to integer; `{}` when none |
+| `planCapabilities` | string[] | always | what the shop owner's plan allows before the role is applied; the same list for the owner and every salesperson |
 | `planId` | string | always | the effective plan of the owner (a salesperson gets their shop owner's) |
 | `shopIds` | string[] | always | sorted |
 | `shops` | object[] | always | the same shops in the same order: `id`, `name`, `role` (strings). The name is the one synced from the phones, else the one given at registration |
@@ -141,11 +142,11 @@ The phone's own seller endpoints (`/v1/device/sellers...`) give no reason, only 
 The full list and the record mapping are in `contract/README.md` "Capabilities and plans" and
 `contract/capabilities.json`. The server decides and enforces; the access token does not carry them.
 
-- **Roles**: an owner has all 22 capabilities; a salesperson has `sell`, `take_debt_payment`,
+- **Roles**: an owner has all 24 capabilities; a salesperson has `sell`, `take_debt_payment`,
   `view_today`, `view_owed`, `manage_customers`, `view_items`, `receive_stock`.
 - **Plans** are rows of the `plans` table, one per owner account (`app_user.plan_id`): `pilot`
-  (everything, no limits; the default), `free` (no `view_reports`, `view_profit`, `set_costs`) and
-  `paid` (same as pilot for now). Once `app_user.plan_ends_at` has passed the plan is `free`.
+  (everything, no limits; the default), `free` (no `view_reports`, `view_profit`, `set_costs`,
+  `choose_palette`, `choose_export_look`) and `paid` (same as pilot for now). Once `app_user.plan_ends_at` has passed the plan is `free`.
   `sell`, `take_debt_payment` and `manage_staff` are never removed by a plan.
 - **Limits**: `free` has `max_salespersons` 1 and `max_shops` 1, counted across all the owner's
   shops. `history_days`, `max_items` and `max_customers` are reserved names, not enforced.

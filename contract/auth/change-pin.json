@@ -20,6 +20,7 @@
     "role": "salesperson",
     "capabilities": ["sell", "take_debt_payment", "view_today", "view_owed", "manage_customers", "view_items", "receive_stock"],
     "limits": {},
+    "planCapabilities": ["sell", "take_debt_payment", "view_today", "view_today_spent", "view_owed", "manage_customers", "delete_records", "add_manual_debt", "correct_debts", "view_items", "edit_items", "set_costs", "receive_stock", "count_stock", "record_expenses", "view_suppliers", "view_reports", "view_profit", "manage_staff", "manage_shops", "change_shop_settings", "acknowledge_attention", "choose_palette", "choose_export_look"],
     "planId": "pilot",
     "shopIds": ["0193a8c0-0000-7000-8000-0000000000a1"],
     "shops": [{ "id": "0193a8c0-0000-7000-8000-0000000000a1", "name": "Ama's Provisions", "role": "salesperson", "phoneLetter": "B", "shopCode": "K7M2" }],
