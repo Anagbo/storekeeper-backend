@@ -26,6 +26,8 @@ class PlansAuthTest {
     static final List<String> SALESPERSON = List.of("sell", "take_debt_payment", "view_today", "view_owed",
             "manage_customers", "view_items", "receive_stock");
 
+    static final List<String> LOOKS = List.of("choose_palette", "choose_export_look");
+
     final AuthClient client = new AuthClient();
 
     // ---- session replies
@@ -55,6 +57,22 @@ class PlansAuthTest {
         assertSession(client.refresh(s.refresh, s.deviceId).statusCode(200).extract().jsonPath().getMap(""),
                 "salesperson", List.of("sell", "take_debt_payment", "view_today"),
                 Map.of("max_salespersons", 3, "max_shops", 1), plan);
+    }
+
+    /** The seeded plans as the database holds them: pilot and paid allow both looks, free neither. */
+    @Test
+    void paidAndPilotAllowTheTwoLooksAndFreeNeither() {
+        AuthClient.Owner o = client.newOwner();
+        for (String plan : List.of("paid", "pilot", "free")) {
+            TestPlans.put(owner(o), plan);
+            Map<String, Object> session = client.login(o.phone, AuthClient.PIN, o.deviceId).statusCode(200)
+                    .extract().jsonPath().getMap("");
+            assertEquals(plan, session.get("planId"));
+            List<?> capabilities = (List<?>) session.get("capabilities");
+            for (String look : LOOKS) {
+                assertEquals(!plan.equals("free"), capabilities.contains(look), plan + " " + look);
+            }
+        }
     }
 
     /** A refresh as older phones send it (no deviceId) still works and still carries role. */

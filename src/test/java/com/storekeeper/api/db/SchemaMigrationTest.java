@@ -185,6 +185,18 @@ class SchemaMigrationTest {
         assertEquals("pilot", single("SELECT plan_id FROM app_user WHERE id = ?::uuid", owner.toString()));
     }
 
+    @Test
+    void v21LetsAPlanListTheTwoLooksAndLeavesFreeWithoutThem() throws SQLException {
+        assertEquals("false", single("SELECT jsonb_exists_any(capabilities, "
+                + "ARRAY['choose_palette', 'choose_export_look'])::text FROM plans WHERE plan_id = ?", "free"));
+        try (Connection c = dataSource.getConnection()) {
+            String plan = "INSERT INTO plans (plan_id, capabilities) VALUES (?, ?::jsonb)";
+            run(c, plan, "looks-" + UUID.randomUUID(), "[\"sell\", \"choose_palette\", \"choose_export_look\"]");
+            refused(c, "23514", plan, "bad-" + UUID.randomUUID(), "[\"choose_palette\", \"choose_font\"]");
+            refused(c, "23514", plan, "bad-" + UUID.randomUUID(), "\"some\"");
+        }
+    }
+
     private static void run(Connection c, String sql, Object... params) throws SQLException {
         try (PreparedStatement ps = c.prepareStatement(sql)) {
             for (int i = 0; i < params.length; i++) {
