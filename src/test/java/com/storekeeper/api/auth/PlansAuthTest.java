@@ -20,7 +20,8 @@ class PlansAuthTest {
     static final List<String> ALL = List.of("sell", "take_debt_payment", "view_today", "view_today_spent", "view_owed",
             "manage_customers", "delete_records", "add_manual_debt", "correct_debts", "view_items", "edit_items",
             "set_costs", "receive_stock", "count_stock", "record_expenses", "view_suppliers", "view_reports",
-            "view_profit", "manage_staff", "manage_shops", "change_shop_settings", "acknowledge_attention");
+            "view_profit", "manage_staff", "manage_shops", "change_shop_settings", "acknowledge_attention",
+            "choose_palette", "choose_export_look");
 
     static final List<String> SALESPERSON = List.of("sell", "take_debt_payment", "view_today", "view_owed",
             "manage_customers", "view_items", "receive_stock");

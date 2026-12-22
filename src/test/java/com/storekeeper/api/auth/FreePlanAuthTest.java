@@ -16,9 +16,10 @@ import org.junit.jupiter.api.Test;
 @QuarkusTest
 class FreePlanAuthTest {
 
-    /** Every capability the role allows except view_reports, view_profit and set_costs. */
+    /** Every capability the role allows except view_reports, view_profit, set_costs and the two looks. */
     static final List<String> FREE_OWNER = PlansAuthTest.ALL.stream()
-            .filter(c -> !List.of("view_reports", "view_profit", "set_costs").contains(c)).toList();
+            .filter(c -> !List.of("view_reports", "view_profit", "set_costs", "choose_palette", "choose_export_look")
+                    .contains(c)).toList();
 
     static final Map<String, Integer> FREE_LIMITS = Map.of("max_salespersons", 1, "max_shops", 1);
 
@@ -33,7 +34,7 @@ class FreePlanAuthTest {
         StaffFixture s = StaffFixture.create(client);
         TestPlans.put(owner(s.owner), "free");
         assertSession(refreshed(s.owner), "owner", FREE_OWNER, FREE_LIMITS, "free");
-        // A salesperson's role never had the three; sell, debts and receiving stock stay.
+        // A salesperson's role never had the five; sell, debts and receiving stock stay.
         assertSession(client.refresh(s.refresh, s.deviceId).statusCode(200).extract().jsonPath().getMap(""),
                 "salesperson", PlansAuthTest.SALESPERSON, FREE_LIMITS, "free");
     }

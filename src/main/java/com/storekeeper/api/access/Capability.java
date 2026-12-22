@@ -37,7 +37,11 @@ public enum Capability {
     MANAGE_STAFF,
     MANAGE_SHOPS,
     CHANGE_SHOP_SETTINGS,
-    ACKNOWLEDGE_ATTENTION;
+    ACKNOWLEDGE_ATTENTION,
+    /** Change the app's colour look. No pushed record needs it: the look is cosmetic and the app asks. */
+    CHOOSE_PALETTE,
+    /** Change the look of exported reports. As {@link #CHOOSE_PALETTE}, never a reason to refuse a record. */
+    CHOOSE_EXPORT_LOOK;
 
     /** What a salesperson may do: exactly what they could push before capabilities existed. */
     public static final Set<Capability> SALESPERSON = Set.copyOf(EnumSet.of(SELL, TAKE_DEBT_PAYMENT, VIEW_TODAY,
