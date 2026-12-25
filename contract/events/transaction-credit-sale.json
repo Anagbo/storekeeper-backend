@@ -21,6 +21,7 @@
     "customer_phone": "0241234567",
     "items_json": "[{\"productId\":\"0193a8c0-0000-7000-8000-000000000201\",\"name\":\"Milo 400g\",\"quantityMilli\":2000,\"unit\":\"piece\",\"unitPricePesewas\":1200,\"total_amount\":2400,\"cost_at_sale_pesewas\":900}]",
     "note": "",
+    "firstDueDate": "2026-12-14",
     "receipt_no": "7QX2-A-0002",
     "invoice_no": "INV-7QX2-A-0001"
   }
