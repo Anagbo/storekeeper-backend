@@ -66,7 +66,7 @@ class FreePlanAuthTest {
         TestPlans.put(owner(o), "free");
         List<String> caps = refreshedCaps(o);
         for (String never : List.of("sell", "take_debt_payment", "manage_staff", "record_expenses", "count_stock",
-                "receive_stock")) {
+                "receive_stock", "invoices")) {
             org.junit.jupiter.api.Assertions.assertTrue(caps.contains(never), never);
         }
     }

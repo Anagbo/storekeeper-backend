@@ -21,10 +21,10 @@ class PlansAuthTest {
             "manage_customers", "delete_records", "add_manual_debt", "correct_debts", "view_items", "edit_items",
             "set_costs", "receive_stock", "count_stock", "record_expenses", "view_suppliers", "view_reports",
             "view_profit", "manage_staff", "manage_shops", "change_shop_settings", "acknowledge_attention",
-            "choose_palette", "choose_export_look");
+            "choose_palette", "choose_export_look", "invoices");
 
     static final List<String> SALESPERSON = List.of("sell", "take_debt_payment", "view_today", "view_owed",
-            "manage_customers", "view_items", "receive_stock");
+            "manage_customers", "view_items", "receive_stock", "invoices");
 
     static final List<String> LOOKS = List.of("choose_palette", "choose_export_look");
 
@@ -71,6 +71,26 @@ class PlansAuthTest {
             List<?> capabilities = (List<?>) session.get("capabilities");
             for (String look : LOOKS) {
                 assertEquals(!plan.equals("free"), capabilities.contains(look), plan + " " + look);
+            }
+        }
+    }
+
+    /** Owner decision, 25 Dec 2026: invoices is for both roles on every seeded plan, free included. */
+    @Test
+    void everyPlanAllowsInvoicesForOwnerAndSalesperson() {
+        StaffFixture s = StaffFixture.create(client);
+        for (String plan : List.of("paid", "pilot", "free")) {
+            TestPlans.put(owner(s.owner), plan);
+            for (Map<String, Object> session : List.<Map<String, Object>>of(
+                    client.login(s.owner.phone, AuthClient.PIN, s.owner.deviceId).statusCode(200)
+                            .extract().jsonPath().getMap(""),
+                    client.login(s.phone, StaffFixture.NEW_PIN, s.deviceId).statusCode(200)
+                            .extract().jsonPath().getMap(""))) {
+                assertEquals(plan, session.get("planId"));
+                for (String list : List.of("capabilities", "planCapabilities")) {
+                    assertEquals(true, ((List<?>) session.get(list)).contains("invoices"),
+                            plan + " " + session.get("role") + " " + list);
+                }
             }
         }
     }

@@ -41,11 +41,13 @@ public enum Capability {
     /** Change the app's colour look. No pushed record needs it: the look is cosmetic and the app asks. */
     CHOOSE_PALETTE,
     /** Change the look of exported reports. As {@link #CHOOSE_PALETTE}, never a reason to refuse a record. */
-    CHOOSE_EXPORT_LOOK;
+    CHOOSE_EXPORT_LOOK,
+    /** Issue an invoice for a credit sale. No pushed record needs it, an {@code invoice_no} included: the app asks. */
+    INVOICES;
 
-    /** What a salesperson may do: exactly what they could push before capabilities existed. */
+    /** What a salesperson may do: exactly what they could push before capabilities existed, and {@link #INVOICES}. */
     public static final Set<Capability> SALESPERSON = Set.copyOf(EnumSet.of(SELL, TAKE_DEBT_PAYMENT, VIEW_TODAY,
-            VIEW_OWED, MANAGE_CUSTOMERS, VIEW_ITEMS, RECEIVE_STOCK));
+            VIEW_OWED, MANAGE_CUSTOMERS, VIEW_ITEMS, RECEIVE_STOCK, INVOICES));
 
     /** Never removed by a plan: a lapsed plan can limit many things, never selling, debt payments or managing staff. */
     public static final Set<Capability> NEVER_REMOVED = Set.copyOf(EnumSet.of(SELL, TAKE_DEBT_PAYMENT, MANAGE_STAFF));

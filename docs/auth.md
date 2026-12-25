@@ -142,8 +142,9 @@ The phone's own seller endpoints (`/v1/device/sellers...`) give no reason, only 
 The full list and the record mapping are in `contract/README.md` "Capabilities and plans" and
 `contract/capabilities.json`. The server decides and enforces; the access token does not carry them.
 
-- **Roles**: an owner has all 24 capabilities; a salesperson has `sell`, `take_debt_payment`,
-  `view_today`, `view_owed`, `manage_customers`, `view_items`, `receive_stock`.
+- **Roles**: an owner has all 25 capabilities; a salesperson has `sell`, `take_debt_payment`,
+  `view_today`, `view_owed`, `manage_customers`, `view_items`, `receive_stock`, `invoices`.
+  Every plan, `free` included, allows `invoices`.
 - **Plans** are rows of the `plans` table, one per owner account (`app_user.plan_id`): `pilot`
   (everything, no limits; the default), `free` (no `view_reports`, `view_profit`, `set_costs`,
   `choose_palette`, `choose_export_look`) and `paid` (same as pilot for now). Once `app_user.plan_ends_at` has passed the plan is `free`.
