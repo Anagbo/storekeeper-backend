@@ -127,6 +127,19 @@ A credit sale can carry `invoice_no` in its `transaction` payload, next to its `
 - **Sales are immutable.** The number is taken when the credit sale is saved. It cannot be added to a sale already sent: the same id with an `invoice_no` added or changed is `conflict`. Older credit sales have none: absent or `null` is fine.
 - A bad value makes the event `invalid`, and the rest of the batch is stored. The number is never written to the server's logs.
 
+## Stock arrived fields
+A `stockEvent` of kind `in` can carry three more payload fields (`events/stockEvent.json`, which shows a corrected line, the one record that can have all three). Each is optional, sent by the app, NOT checked by the server, and stored and returned as sent, to every role.
+
+| Field | Type | When the app sends it |
+|---|---|---|
+| `deliveryId` | string, a UUID made by the phone | on every line of one Stock arrived save, the same id on each: it groups the lines of a delivery. A corrected line keeps the id of the line it replaces |
+| `arrivedAt` | epoch milliseconds, a JSON integer | the start of the day the stock arrived, only when the chosen day is not today; `createdAt` stays the time of the save. A corrected line always has it: the old line's `arrivedAt`, or its `createdAt` when it had none |
+| `correctionOf` | string, the id of the stock event it replaces | only on the new line that corrects one typed wrong. The old line is undone by its own event with `reversalOf`, which carries none of these fields |
+
+- `correctionOf` is not a reversal field: the server does not look the id up, and it does not change which capability the event needs.
+- The time rules (`future_time`, before 2020) do not apply to `arrivedAt`.
+- Events sent without them stay as they are: absent is fine.
+
 ## Why access was lost
 All `403`. The server reads the database at every call, so the phone hears the reason on every later call, not only the first. The body is the code, a plain English `message`, and for `moved_shop` the shop the person belongs to now:
 ```json

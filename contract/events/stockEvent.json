@@ -13,6 +13,9 @@
     "signedQuantityMilli": 5000,
     "unitCostPesewas": 900,
     "supplierId": "0193a8c0-0000-7000-8000-000000000501",
+    "deliveryId": "0193a8c0-0000-7000-8000-000000000601",
+    "arrivedAt": 1795996800000,
+    "correctionOf": "0193a8c0-0000-7000-8000-000000000110",
     "note": ""
   }
 }
