@@ -5,7 +5,7 @@ read it from the test classpath as `contract/...` (mapped in `pom.xml`), and the
 (`storekeeper-light`) copies the files into its own tests, so both sides agree on the
 wire format and the merge rules.
 
-- `events/` – one file per event type (`transaction`, `payment`, `reminder`, `signature`, `stockEvent`, `attentionAck`).
+- `events/` – one file per event type (`transaction`, `payment`, `reminder`, `signature`, `stockEvent`, `attentionAck`), and `transaction-credit-sale.json`, a sale on credit with an `invoice_no`.
 - `things/` – one file per thing kind (`product`, `customer`, `supplier`, `debt`, `shop`).
 - `batches/` – scenarios: a merge of two devices, a tombstone against an older update, cache fields that get stripped, a debt collection (payment and income pair), the owner's restore push after a server wipe (`restore-push.json`, see "Restore push"), and pull answers with `latestSeq` and `serverEpoch` (`pull-latest-seq.json`, see "Pull").
 - `capabilities.json` – capability names, the role table, limit names, plan reasons and which capability each record kind needs.
@@ -13,7 +13,7 @@ wire format and the merge rules.
 - `auth/` – one file per sign-in endpoint (`method`, `path`, `bearer` (`null`, `owner` or `salesperson`), `request`, `status`, `response`; `null` means no body), and `auth/errors/` one per error the client must handle (wrong PIN, locked, rate limited, revoked device, reused refresh token, unregistered shop, a user id that is taken, a staff phone that is in use, a new PIN that is the same as the current or temp one, `not_in_plan` and `limit_reached` (see "Capabilities and plans"), `not_shared` for a seller PIN change from a phone that is not shared and `pin_version_conflict` for one started from an older `pinVersion` (see "Shared phone"), `device_in_other_shops` for removing a phone someone outside the owner's shops also uses (see "Removing a phone"), `removed_from_shop` and `moved_shop` (see "Why access was lost"), `owner_only` for a restore push by a salesperson (see "Restore push"), `too_many_phones` for a 703rd phone of a shop (see "Receipt identity"), `unauthorized` for a missing or invalid token, `forbidden` for a salesperson on an owner endpoint or a shop not in the token). Every error body is `{"error": "<code>"}`, except the three access reasons (`device_revoked`, `removed_from_shop`, `moved_shop`), which also carry `message` (plain English the phone may show) and, for `moved_shop`, `toShopId` and `toShopName`. `AuthContractTest` calls each endpoint with the request (ids, phones, PINs and tokens swapped for live ones) and checks the answer has exactly the fixture's status, field names and JSON types; values may differ, except an error's code, which must match. The tables are in `docs/auth.md`.
 
 Payload fields follow what the app stores. The server stores payloads as JSON and only checks
-times, money, `items_json`, `receipt_no` and the shop's `address`, `phone`, `appPalette` and `exportLook`. Ids are fixed, so tests replace them (and `shopId`) with fresh
+times, money, `items_json`, `receipt_no`, `invoice_no` and the shop's `address`, `phone`, `appPalette` and `exportLook`. Ids are fixed, so tests replace them (and `shopId`) with fresh
 ones before pushing.
 
 ## Decisions (owner, 30 Nov 2026)
@@ -61,6 +61,9 @@ ones before pushing.
 ## Decisions (owner, 15 Dec 2026)
 28. **Receipt identity.** The text receipt shows the shop's address and phone number and a receipt number `{code}-{letter}-{number}`. The server stores the shop details, gives each phone its letter, gives each shop its code, and stores the receipt number. The app gives `{number}`. See "Receipt identity" below.
 29. **The server gives the shop code.** The 4-character `{code}` is no longer made by the app from the shop id: two shops could get the same one. The server gives every shop a code that no other shop has (a database rule) and never changes it: `shops[].shopCode`. See "Receipt identity" below.
+
+## Decisions (owner, 25 Dec 2026)
+30. **Invoice number.** A credit sale can carry an optional `invoice_no`, taken by the phone when the sale is saved. The server only stores it. See "Invoice number" below.
 
 ## Receipt identity
 Four shapes (rules_global.receipt_identity):
@@ -110,6 +113,19 @@ Four shapes (rules_global.receipt_identity):
 - The server does not build, check or make it unique. It plays no part in the cost stamp (decision 2). A salesperson's sale is stamped as before.
 - Events are immutable. A retried push of the same sale with the same `receipt_no` is accepted. The same id with a different `receipt_no` is `conflict`.
 - It is never written to the server's logs.
+
+## Invoice number
+A credit sale can carry `invoice_no` in its `transaction` payload, next to its `receipt_no` (decision 30, `events/transaction-credit-sale.json`).
+
+| Field | Type | Limit | Who writes | Who reads |
+|---|---|---|---|---|
+| `invoice_no` | string, or null or absent | the same as `receipt_no`: 1 to 24 characters, `A`–`Z`, `a`–`z`, `0`–`9` and `-` only | the phone that saves the credit sale (owner or salesperson), for example `"INV-7QX2-A-0001"` | owner and salesperson, on pull, exactly as sent |
+
+- **Format:** `INV-{code}-{letter}-{number}`. `{code}` and `{letter}` are the `shopCode` and `phoneLetter` of the receipt number. `{number}` is the phone's own invoice counter for that shop, separate from its receipt counter.
+- **A credit sale only.** The app gives no invoice number to any other transaction. The server does not check this.
+- **Not unique, not checked.** The server does not build the number, does not check its format beyond the characters and the length, and has no unique rule for it, the same as `receipt_no`. Two phones of a shop do not clash because their letters differ.
+- **Sales are immutable.** The number is taken when the credit sale is saved. It cannot be added to a sale already sent: the same id with an `invoice_no` added or changed is `conflict`. Older credit sales have none: absent or `null` is fine.
+- A bad value makes the event `invalid`, and the rest of the batch is stored. The number is never written to the server's logs.
 
 ## Why access was lost
 All `403`. The server reads the database at every call, so the phone hears the reason on every later call, not only the first. The body is the code, a plain English `message`, and for `moved_shop` the shop the person belongs to now:
@@ -229,7 +245,7 @@ Thing change: `{ id, shopId, kind, deviceId, at, changes: { field: value } }`. M
 
 A `shop` thing is the shop's own record, and its `id` must be the batch's `shopId`; with any other id it is rejected `invalid` (decision 22), also in a restore push.
 
-A shop thing can carry `address` and `phone`, the shop's details for the receipt (see "Receipt identity"). A transaction can carry `receipt_no` (same section).
+A shop thing can carry `address` and `phone`, the shop's details for the receipt (see "Receipt identity"). A transaction can carry `receipt_no` (same section), and a credit sale also `invoice_no` (see "Invoice number").
 
 A shop thing can carry `requireItems`, the optional JSON boolean for “Salespeople must add items” (`things/shop.json`). The app treats an absent value as `false`. Only the owner can push this setting. Both owners and salespeople receive it on pull, and it merges by field clock. The server stores and syncs the setting without enforcing it on sales. An otherwise valid sale without items is accepted even if the shop's current value is `true`.
 
