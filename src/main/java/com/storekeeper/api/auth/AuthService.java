@@ -201,7 +201,10 @@ public class AuthService {
         }
     }
 
-    /** Changes the PIN (also a temp PIN set by the owner) and signs in. Other sessions end. */
+    /**
+     * Changes the PIN (also a temp PIN) and signs in. Other sessions end. An owner who replaces a
+     * temp PIN from support and has no recovery code left gets a new one, returned once.
+     */
     @Transactional(dontRollbackOn = AuthFailure.class)
     public Session changePin(AuthApi.ChangePin r) {
         String phone = phone(r.phone());
@@ -223,7 +226,14 @@ public class AuthService {
             attachDevice(c, user.id(), deviceId, deviceName, now);
             AuthAudit.history(c, AuthAudit.PIN_CHANGED, user.id(), deviceId, now);
             LOG.infof("user %s changed their PIN", user.id());
-            return issue(c, user.id(), access, deviceId, null, null, now, null);
+            String newCode = null;
+            // Only an owner's temp PIN, which comes from support, whose reset cancelled the old code.
+            if (user.mustChangePin() && access.role() == Role.OWNER && !hasRecoveryCode(c, user.id())) {
+                NewCode next = NewCode.make();
+                storeRecoveryCode(c, user.id(), next, now);
+                newCode = next.code();
+            }
+            return issue(c, user.id(), access, deviceId, null, null, now, newCode);
         } catch (SQLException e) {
             throw new IllegalStateException("change pin failed", e);
         }
@@ -525,8 +535,7 @@ public class AuthService {
                 tokenId, userId, deviceId, family, SecretHash.tokenHash(raw), now, expires, absolute);
         AccessTokens.Signed jwt = accessTokens.sign(userId, access.role(), access.shopIds(), deviceId);
         Boolean needsCode = access.role() != Role.OWNER ? null
-                : recoveryCode == null && Sql.one(c, "SELECT 1 FROM recovery_code WHERE user_id = ? AND used_at IS NULL",
-                        rs -> 1, userId) == null;
+                : recoveryCode == null && !hasRecoveryCode(c, userId);
         String name = Sql.one(c, "SELECT name FROM app_user WHERE id = ?", rs -> rs.getString(1), userId);
         Plan plan = Plans.forUser(c, userId);
         return new Session(jwt.token(), jwt.expiresAt().toEpochMilli(), raw, expires.toEpochMilli(),
@@ -1163,6 +1172,11 @@ public class AuthService {
             String code = RecoveryCodes.generate();
             return new NewCode(code, SecretHash.hash(RecoveryCodes.normalise(code)));
         }
+    }
+
+    /** Whether the user has a recovery code that was not used or cancelled. */
+    private static boolean hasRecoveryCode(Connection c, UUID userId) throws SQLException {
+        return Sql.one(c, "SELECT 1 FROM recovery_code WHERE user_id = ? AND used_at IS NULL", rs -> 1, userId) != null;
     }
 
     private static void storeRecoveryCode(Connection c, UUID userId, NewCode code, Instant now) throws SQLException {

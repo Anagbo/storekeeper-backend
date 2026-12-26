@@ -134,7 +134,7 @@ The phone's own seller endpoints (`/v1/device/sellers...`) give no reason, only 
 | `shopIds` | string[] | always | sorted |
 | `shops` | object[] | always | the same shops in the same order: `id`, `name`, `role` (strings). The name is the one synced from the phones, else the one given at registration |
 | `deviceId` | string | always | as sent |
-| `recoveryCode` | string | register-shop and recover-owner-pin only | `XXXX-XXXX-XXXX`; show once. Absent (not null) elsewhere |
+| `recoveryCode` | string | register-shop and recover-owner-pin; change-pin only for an owner replacing a temp PIN from support with no code left | `XXXX-XXXX-XXXX`; show once. Absent (not null) elsewhere |
 | `needsRecoveryCode` | boolean | owner only | `true` when the owner has no usable code. Absent (not null) for a salesperson |
 
 ### Capabilities, plans and limits
@@ -196,7 +196,9 @@ Errors: `400 invalid_phone|invalid_pin|invalid_deviceId|invalid_deviceName|inval
 | `deviceId` | string | yes | UUID |
 | `deviceName` | string | yes | 1 to 100 characters |
 
-Ends every other session of the user. Errors: `400 invalid_phone|invalid_pin|invalid_newPin|invalid_deviceId|invalid_deviceName|invalid_body`, `401 invalid_credentials`, `403 removed_from_shop` (only after a correct PIN), `403 device_revoked`, `429 too_many_attempts`.
+Ends every other session of the user. An owner who replaces a temp PIN from support and has no unused
+recovery code gets a new one in `recoveryCode`, once; nobody else does (contract decision 31).
+Errors: `400 invalid_phone|invalid_pin|invalid_newPin|invalid_deviceId|invalid_deviceName|invalid_body`, `401 invalid_credentials`, `403 removed_from_shop` (only after a correct PIN), `403 device_revoked`, `429 too_many_attempts`.
 
 ### `POST /v1/auth/recover-owner-pin` (no bearer) → `200` Session with a new `recoveryCode`
 
@@ -477,8 +479,11 @@ Then close the window.
 
 **5. The owner signs in within 24 hours** with the temp PIN and must choose a new PIN (`change-pin`).
 After 24 hours the temp PIN is answered like any wrong PIN (`401 invalid_credentials`): run the command
-again. Then the app sees `needsRecoveryCode: true` and asks them to make a new recovery code
-(`new-recovery-code`). If a phone was lost or stolen, the owner removes it in the app
+again. The `change-pin` reply carries a new recovery code, shown once: ask the owner to write it down
+before the call ends. If they miss it, they make another one while signed in (`new-recovery-code`).
+**An app version that does not yet show the code from `change-pin` gives no sign of it** (the reply also
+says `needsRecoveryCode: false`, so there is no reminder): until the app shows it, always have the owner
+make a new code in the app during the call. If a phone was lost or stolen, the owner removes it in the app
 (`POST /v1/devices/{id}/remove`), which also ends a salesperson's sign-in on it.
 
 **Rehearse it** before the first real case, and after a change to the command: register a test shop with

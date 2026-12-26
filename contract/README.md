@@ -65,6 +65,9 @@ ones before pushing.
 ## Decisions (owner, 25 Dec 2026)
 30. **Invoice number.** A credit sale can carry an optional `invoice_no`, taken by the phone when the sale is saved. The server only stores it. See "Invoice number" below.
 
+## Decisions (owner, 26 Dec 2026)
+31. **A new recovery code after a support reset.** An owner who lost the PIN and the recovery code gets a temp PIN from support: `login` answers `403 pin_change_required`, as for a salesperson's temp PIN. When that owner then sends `change-pin` and has no recovery code left, the reply carries `recoveryCode`, the same field and shape (`XXXX-XXXX-XXXX`) as in the `register-shop` and `recover-owner-pin` replies, and `needsRecoveryCode` is `false`. The app shows it once, as it does there. In every other `change-pin` reply `recoveryCode` is absent (not null): an owner who still has a code, an ordinary PIN change, and always a salesperson. A temp PIN from support works for 24 hours; after that it is `401 invalid_credentials`, like any wrong PIN.
+
 ## Receipt identity
 Four shapes (rules_global.receipt_identity):
 
