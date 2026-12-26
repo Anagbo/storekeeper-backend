@@ -61,8 +61,13 @@ public class AuthService {
         }
     }
 
-    record User(UUID id, String phone, String pinHash, boolean mustChangePin, Instant lockedUntil,
-            Instant disabledAt) {
+    record User(UUID id, String phone, String pinHash, boolean mustChangePin, Instant tempPinExpiresAt,
+            Instant lockedUntil, Instant disabledAt) {
+
+        /** A temp PIN from support that is past its time; never true for any other PIN. */
+        boolean tempPinExpired(Instant now) {
+            return tempPinExpiresAt != null && !now.isBefore(tempPinExpiresAt);
+        }
     }
 
     @Inject
@@ -968,7 +973,8 @@ public class AuthService {
             SecretHash.burn(pin);
             throw AuthFailure.invalidCredentials();
         }
-        boolean ok = SecretHash.matches(pin, user.pinHash());
+        // An expired temp PIN is a wrong PIN: the same hash work, answer and count.
+        boolean ok = SecretHash.matches(pin, user.pinHash()) && !user.tempPinExpired(now);
         if (!usable(user, now) || !ok) {
             failed(c, user, AuthAudit.SIGN_IN_FAILED, deviceId, now);
             throw AuthFailure.invalidCredentials();
@@ -980,11 +986,11 @@ public class AuthService {
     /** Locks the user row, so attempts on one user are counted one at a time. */
     private static User lockUser(Connection c, String phone) throws SQLException {
         return Sql.one(c, """
-                SELECT id, phone, pin_hash, must_change_pin, locked_until, disabled_at
+                SELECT id, phone, pin_hash, must_change_pin, temp_pin_expires_at, locked_until, disabled_at
                 FROM app_user WHERE phone = ? FOR UPDATE""",
                 rs -> new User(Sql.uuid(rs, "id"), rs.getString("phone"), rs.getString("pin_hash"),
-                        rs.getBoolean("must_change_pin"), Sql.instant(rs, "locked_until"),
-                        Sql.instant(rs, "disabled_at")),
+                        rs.getBoolean("must_change_pin"), Sql.instant(rs, "temp_pin_expires_at"),
+                        Sql.instant(rs, "locked_until"), Sql.instant(rs, "disabled_at")),
                 phone);
     }
 
@@ -1139,13 +1145,15 @@ public class AuthService {
         }
     }
 
-    private static void setPinHash(Connection c, UUID userId, String pinHash, boolean mustChange) throws SQLException {
+    /** Sets a PIN with no expiry (this ends the expiry of a temp PIN from support) and clears the lock. */
+    static void setPinHash(Connection c, UUID userId, String pinHash, boolean mustChange) throws SQLException {
         Sql.update(c, """
-                UPDATE app_user SET pin_hash = ?, must_change_pin = ?, failed_attempts = 0, locked_until = NULL
+                UPDATE app_user SET pin_hash = ?, must_change_pin = ?, temp_pin_expires_at = NULL,
+                                    failed_attempts = 0, locked_until = NULL
                 WHERE id = ?""", pinHash, mustChange, userId);
     }
 
-    private static void revokeUserTokens(Connection c, UUID userId, Instant now) throws SQLException {
+    static void revokeUserTokens(Connection c, UUID userId, Instant now) throws SQLException {
         Sql.update(c, "UPDATE refresh_token SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL", now, userId);
     }
 

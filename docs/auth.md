@@ -430,25 +430,56 @@ none). It is written in the same transaction as what it records.
 
 ## Support: owner lost the recovery code and every signed-in device
 
-There is no endpoint for this on purpose. Steps, done by two people where possible:
+There is no endpoint for this on purpose. One command does it (`SupportResetCommand`, the logic in
+`SupportReset`). During the pilot the product owner is the support person and the only one who runs
+it, on their own computer, because it needs the production database password.
 
-1. **Verify the person.** Call the phone number on the account from our own phone (do not call
-   back a number they give). Ask for details only the owner knows: shop name and town, roughly when
-   they registered, a recent sale amount or customer name that is on the server. Ask for a photo
-   of an ID that matches the account name. If anything does not match, stop.
-2. **Record the request** (date, who checked, what was checked) in the support log.
-3. **Find the user**: `SELECT id, name, created_at, locked_until FROM app_user WHERE phone = '<number>';`
-4. **Revoke what is left**, in one transaction:
-   `UPDATE refresh_token SET revoked_at = now() WHERE user_id = '<id>' AND revoked_at IS NULL;`
-   If a phone was lost or stolen, also revoke it (this ends everyone's sessions on it, staff too):
-   `UPDATE device SET revoked_at = now() WHERE id = '<device id>' AND revoked_at IS NULL;`
-   (the owner's devices: `SELECT device_id, last_login_at FROM device_user WHERE user_id = '<id>';`)
-5. **Set a temp PIN**: generate the hash with the app's `SecretHash.hash("<6 digits>")` (from a
-   one-off `jshell` with the app jar on the classpath), then
-   `UPDATE app_user SET pin_hash = '<hash>', must_change_pin = true, failed_attempts = 0, locked_until = NULL WHERE id = '<id>';`
-   and mark the old code used: `UPDATE recovery_code SET used_at = now() WHERE user_id = '<id>' AND used_at IS NULL;`
-6. **Tell the owner the temp PIN by voice** on the account's phone number. They sign in, must
-   choose a new PIN (`change-pin`), and then have no recovery code: the app sees
-   `needsRecoveryCode: true` and prompts them. Finally, the owner makes a new recovery code after
-   signing in (`new-recovery-code`) and keeps it safe.
-7. Never write the temp PIN, the hash or the full phone number in the support log or a ticket.
+**1. Check the person first.** Nothing is run before this is done.
+
+- Call the phone number on the account from our own phone; never call back a number they give.
+- Ask for facts only the owner knows: shop name and town, roughly when they registered, a recent
+  sale amount or a customer name that is on the server.
+- Never ask for the old PIN or the recovery code. If anything does not match, stop.
+- Write in the support log: date, who checked, what was checked.
+
+**2. Prepare a PowerShell window** in the repo folder, with JDK 21, on the same version of the code as
+the server (the command needs the database at V24 or later; it runs no migration itself):
+
+```powershell
+.\mvnw.cmd -q package -DskipTests
+$env:QUARKUS_DATASOURCE_JDBC_URL = Read-Host 'Database address (jdbc:postgresql://...)'
+$env:QUARKUS_DATASOURCE_USERNAME = Read-Host 'Database user'
+$env:QUARKUS_DATASOURCE_PASSWORD = [Net.NetworkCredential]::new('', (Read-Host 'Database password' -AsSecureString)).Password
+```
+
+The three values live only in this window. `Read-Host` keeps them out of the shell history; never put
+them in a file or on the command line. The address must ask for TLS (`sslmode=require`).
+
+**3. Look first, change nothing** (the dry run), then do it:
+
+```powershell
+java -cp "target/quarkus-app/app/*;target/quarkus-app/lib/main/*" com.storekeeper.api.auth.SupportResetCommand --dry-run
+java -cp "target/quarkus-app/app/*;target/quarkus-app/lib/main/*" com.storekeeper.api.auth.SupportResetCommand
+```
+
+It asks for the phone number of the account and shows the shop name and the last three digits only.
+Compare them with the caller's, then type `yes` (anything else stops). It refuses a number with no
+account, a salesperson (their owner resets their PIN in the app) and a disabled account.
+
+In one transaction it sets a random 6-digit temp PIN, ends every sign-in of the owner, cancels their
+unused recovery code, clears the wrong tries and the lock, and writes a `SUPPORT_PIN_RESET` row in the
+sign-in history. An access token the owner's old phone still holds works for at most 15 minutes more.
+
+**4. Give the temp PIN by voice, once**, on the call to the account's number. It is shown once and is
+stored nowhere in clear: if it is lost, run the command again (the earlier one stops working). Never
+send it in a message, and never write it, or the full phone number, in the support log or a ticket.
+Then close the window.
+
+**5. The owner signs in within 24 hours** with the temp PIN and must choose a new PIN (`change-pin`).
+After 24 hours the temp PIN is answered like any wrong PIN (`401 invalid_credentials`): run the command
+again. Then the app sees `needsRecoveryCode: true` and asks them to make a new recovery code
+(`new-recovery-code`). If a phone was lost or stolen, the owner removes it in the app
+(`POST /v1/devices/{id}/remove`), which also ends a salesperson's sign-in on it.
+
+**Rehearse it** before the first real case, and after a change to the command: register a test shop with
+a number of our own, do the dry run, then the real run, sign in with the temp PIN and choose a new one.
