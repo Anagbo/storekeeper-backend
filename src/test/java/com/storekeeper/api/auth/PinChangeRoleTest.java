@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import io.agroal.api.AgroalDataSource;
 import io.quarkus.test.junit.QuarkusTest;
+import io.restassured.response.Response;
 import jakarta.inject.Inject;
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -79,7 +80,10 @@ class PinChangeRoleTest {
     }
 
     Map<String, Object> body(int status, String phone, String pin, UUID deviceId) {
-        return client.login(phone, pin, deviceId).statusCode(status).extract().jsonPath().getMap("");
+        // Not RestAssured's own check: when it fails it prints the request, PIN and number included.
+        Response r = client.login(phone, pin, deviceId).extract().response();
+        assertEquals(status, r.statusCode());
+        return r.jsonPath().getMap("");
     }
 
     String supportReset(AuthClient.Owner o, Instant now) throws SQLException, SupportReset.Refused {
