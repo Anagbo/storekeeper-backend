@@ -32,11 +32,11 @@ class RecoveryCodeAuditTest {
                 .post("/v1/auth/new-recovery-code").then();
     }
 
-    /** Every column of the user's audit rows, as text. */
+    /** Every column of the user's new-code rows, as text (the sign-in history is in SignInHistoryTest). */
     List<List<String>> rows(UUID userId) throws SQLException {
         try (Connection c = dataSource.getConnection(); PreparedStatement ps = c.prepareStatement("""
                 SELECT id::text, shop_id::text, user_id::text, device_id::text, event_type, at::text
-                FROM auth_audit WHERE user_id = ? ORDER BY at""")) {
+                FROM auth_audit WHERE user_id = ? AND event_type = 'OWNER_NEW_RECOVERY_CODE' ORDER BY at""")) {
             ps.setObject(1, userId);
             List<List<String>> out = new ArrayList<>();
             try (ResultSet rs = ps.executeQuery()) {

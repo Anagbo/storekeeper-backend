@@ -182,13 +182,14 @@ public class AuthService {
         Instant now = clock.now();
         // The stored hash is read first, so the check runs with the connection held: one permit caps that.
         try (HashGate.Permit permit = hashes.enter(); Connection c = dataSource.getConnection()) {
-            User user = checkPin(c, phone, pin, now);
+            User user = checkPin(c, phone, pin, deviceId, now);
             // After the PIN check, so a removed number cannot be found by trying numbers.
             Access access = access(c, user.id());
             if (user.mustChangePin()) {
                 throw new AuthFailure(403, "pin_change_required");
             }
             attachDevice(c, user.id(), deviceId, deviceName, now);
+            AuthAudit.history(c, AuthAudit.SIGN_IN_OK, user.id(), deviceId, now);
             return issue(c, user.id(), access, deviceId, null, null, now, null);
         } catch (SQLException e) {
             throw new IllegalStateException("login failed", e);
@@ -209,12 +210,13 @@ public class AuthService {
         Instant now = clock.now();
         // The new PIN is hashed only once the old one is right, so a wrong guess costs one hash, not two.
         try (HashGate.Permit permit = hashes.enter(); Connection c = dataSource.getConnection()) {
-            User user = checkPin(c, phone, pin, now);
+            User user = checkPin(c, phone, pin, deviceId, now);
             Access access = access(c, user.id());
             requireUsableDevice(c, deviceId);
             setPinHash(c, user.id(), SecretHash.hash(newPin), false);
             revokeUserTokens(c, user.id(), now);
             attachDevice(c, user.id(), deviceId, deviceName, now);
+            AuthAudit.history(c, AuthAudit.PIN_CHANGED, user.id(), deviceId, now);
             LOG.infof("user %s changed their PIN", user.id());
             return issue(c, user.id(), access, deviceId, null, null, now, null);
         } catch (SQLException e) {
@@ -244,7 +246,7 @@ public class AuthService {
             // A PIN lockout does not block recovery: an owner who forgot the PIN usually
             // locks it first. The code has about 59 bits and the rate limits still apply.
             if (user.disabledAt() != null || !ok) {
-                failed(c, user, now);
+                failed(c, user, AuthAudit.RECOVERY_FAILED, deviceId, now);
                 throw AuthFailure.invalidCredentials();
             }
             Access access = access(c, user.id());
@@ -258,6 +260,7 @@ public class AuthService {
             NewCode next = NewCode.make();
             storeRecoveryCode(c, user.id(), next, now);
             attachDevice(c, user.id(), deviceId, deviceName, now);
+            AuthAudit.history(c, AuthAudit.PIN_RECOVERED, user.id(), deviceId, now);
             LOG.infof("owner %s reset their PIN with a recovery code", user.id());
             return issue(c, user.id(), access, deviceId, null, null, now, next.code());
         } catch (SQLException e) {
@@ -301,7 +304,7 @@ public class AuthService {
             if (phone == null) {
                 throw AuthFailure.invalidCredentials();
             }
-            User user = checkPin(c, phone, pin, now);
+            User user = checkPin(c, phone, pin, deviceId, now);
             if (user.mustChangePin()) {
                 throw new AuthFailure(403, "pin_change_required");
             }
@@ -665,6 +668,7 @@ public class AuthService {
             }
             setPinHash(c, userId, tempPinHash, true);
             revokeUserTokens(c, userId, now);
+            AuthAudit.history(c, AuthAudit.STAFF_PIN_RESET, userId, null, now);
             LOG.infof("owner %s reset the PIN of salesperson %s", ownerId, userId);
         } catch (SQLException e) {
             throw new IllegalStateException("reset pin failed", e);
@@ -958,7 +962,7 @@ public class AuthService {
     // ---------------------------------------------------------------- building blocks
 
     /** The user behind {@code phone} if {@code pin} is right; otherwise the generic 401. */
-    private User checkPin(Connection c, String phone, String pin, Instant now) throws SQLException {
+    private User checkPin(Connection c, String phone, String pin, UUID deviceId, Instant now) throws SQLException {
         User user = lockUser(c, phone);
         if (user == null) {
             SecretHash.burn(pin);
@@ -966,7 +970,7 @@ public class AuthService {
         }
         boolean ok = SecretHash.matches(pin, user.pinHash());
         if (!usable(user, now) || !ok) {
-            failed(c, user, now);
+            failed(c, user, AuthAudit.SIGN_IN_FAILED, deviceId, now);
             throw AuthFailure.invalidCredentials();
         }
         succeeded(c, user);
@@ -992,9 +996,10 @@ public class AuthService {
     /**
      * Counts a wrong PIN or code. The {@value #MAX_FAILED}th locks the user for
      * {@link #LOCK} and starts the count again; attempts while locked do not count
-     * (so they cannot stretch the lock).
+     * (so they cannot stretch the lock) and leave no history row. {@code kind} says what was wrong:
+     * {@link AuthAudit#SIGN_IN_FAILED} or {@link AuthAudit#RECOVERY_FAILED}.
      */
-    private static void failed(Connection c, User user, Instant now) throws SQLException {
+    private static void failed(Connection c, User user, String kind, UUID deviceId, Instant now) throws SQLException {
         if (user.lockedUntil() != null && now.isBefore(user.lockedUntil())) {
             return;
         }
@@ -1005,7 +1010,9 @@ public class AuthService {
                 WHERE id = ?
                 RETURNING CASE WHEN locked_until IS NULL THEN 0 ELSE 1 END""",
                 rs -> rs.getInt(1), MAX_FAILED, now.plus(LOCK), MAX_FAILED, user.id());
+        AuthAudit.history(c, kind, user.id(), deviceId, now);
         if (locked != null && locked == 1) {
+            AuthAudit.history(c, AuthAudit.SIGN_IN_LOCKED, user.id(), deviceId, now);
             LOG.warnf("user %s locked for %s after %d wrong attempts", user.id(), LOCK, MAX_FAILED);
         } else {
             LOG.infof("failed sign-in for user %s", user.id());

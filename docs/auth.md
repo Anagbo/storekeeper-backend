@@ -370,6 +370,32 @@ These look like gaps but are on purpose; do not "fix" them in the client or the 
 - **`logout` accepts `deviceId` but does not use it.** The body is the same as refresh, so the
   client can send what it has; the sign-in to end is found from the refresh token alone.
 
+## Sign-in history
+
+Table `auth_audit` (V16, V17, V23; `AuthAudit`). A row holds an id, the time (`at`), the user, the
+kind (`event_type`), the user's first shop and the device id the request sent (null when there is
+none). It is written in the same transaction as what it records.
+
+| Kind | Written when | Kept |
+|---|---|---|
+| `SIGN_IN_OK` | login with the right PIN gave a session | 90 days |
+| `SIGN_IN_FAILED` | a counted wrong PIN: login, change-pin or new-recovery-code (also any try on a disabled account) | 90 days |
+| `RECOVERY_FAILED` | a counted wrong recovery code: recover-owner-pin | 90 days |
+| `SIGN_IN_LOCKED` | the 5th wrong try locked the account; next to that try's own row | 90 days |
+| `PIN_CHANGED` | the person changed their own PIN (change-pin), a temp PIN included | 365 days |
+| `PIN_RECOVERED` | an owner set a new PIN with the recovery code | 365 days |
+| `STAFF_PIN_RESET` | an owner gave a salesperson a temp PIN; the row's user is the salesperson | 365 days |
+| `SUPPORT_PIN_RESET` | support gave an owner a temp PIN | 365 days |
+| `OWNER_NEW_RECOVERY_CODE`, `OWNER_RESTORE_PUSH` | a signed-in owner made a new code; a restore push (counts only) | not deleted |
+
+- **Never stored**: a PIN, a recovery code, a token, a hash, a typed phone number, the caller's address.
+- **No row** for a number that has no account, for a try made while the account is locked (it is not
+  counted either), for a refresh or logout, or for a right PIN that gave no session
+  (`pin_change_required`, `removed_from_shop`, `device_revoked`).
+- A refused request (`401`) keeps its row: these flows do not roll back on a refusal (`AuthFailure`).
+- About one history write in a hundred also deletes old rows, at most 500 at a time. There is no
+  scheduled job, so on a quiet server a row can stay longer than the table says.
+
 ## Risks for the pilot
 
 1. **Phone numbers are not verified.** Anyone can register any number that is not taken yet.
