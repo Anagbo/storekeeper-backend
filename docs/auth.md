@@ -460,9 +460,12 @@ them in a file or on the command line. The address must ask for TLS (`sslmode=re
 **3. Look first, change nothing** (the dry run), then do it:
 
 ```powershell
-java -cp "target/quarkus-app/app/*;target/quarkus-app/lib/main/*" com.storekeeper.api.auth.SupportResetCommand --dry-run
-java -cp "target/quarkus-app/app/*;target/quarkus-app/lib/main/*" com.storekeeper.api.auth.SupportResetCommand
+java -cp "target/quarkus-app/app/*;target/quarkus-app/lib/boot/*;target/quarkus-app/lib/main/*" com.storekeeper.api.auth.SupportResetCommand --dry-run
+java -cp "target/quarkus-app/app/*;target/quarkus-app/lib/boot/*;target/quarkus-app/lib/main/*" com.storekeeper.api.auth.SupportResetCommand
 ```
+
+The class path is the same in both and needs all three folders: without `lib/boot` the dry run works and the
+real run stops with `NoClassDefFoundError`, changing nothing. `SupportResetCommandLineTest` runs these two lines.
 
 It asks for the phone number of the account and shows the shop name and the last three digits only.
 Compare them with the caller's, then type `yes` (anything else stops). It refuses a number with no
