@@ -1,5 +1,6 @@
 package com.storekeeper.api.auth;
 
+import com.storekeeper.api.access.Role;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
@@ -23,6 +24,9 @@ public class AuthFailure extends WebApplicationException {
 
     /** The person now belongs to another shop of the same owner (403, with {@code toShopId}, {@code toShopName}). */
     public static final String MOVED_SHOP = "moved_shop";
+
+    /** The PIN is right but temporary: the person must choose their own (403, at sign-in with {@code role}). */
+    public static final String PIN_CHANGE_REQUIRED = "pin_change_required";
 
     public AuthFailure(int status, String code) {
         this(status, code, Map.of("error", code));
@@ -49,6 +53,14 @@ public class AuthFailure extends WebApplicationException {
         return new AuthFailure(403, MOVED_SHOP, Map.of("error", MOVED_SHOP,
                 "message", "The owner moved you to another shop.",
                 "toShopId", toShopId, "toShopName", toShopName));
+    }
+
+    /**
+     * 403 {@code pin_change_required} at sign-in, with the account's role as the session reply writes
+     * it. Only after a correct PIN: before that it would tell a stranger who has an account.
+     */
+    public static AuthFailure pinChangeRequired(Role role) {
+        return new AuthFailure(403, PIN_CHANGE_REQUIRED, Map.of("error", PIN_CHANGE_REQUIRED, "role", role.claim()));
     }
 
     public static AuthFailure invalidCredentials() {

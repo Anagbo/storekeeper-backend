@@ -191,7 +191,7 @@ public class AuthService {
             // After the PIN check, so a removed number cannot be found by trying numbers.
             Access access = access(c, user.id());
             if (user.mustChangePin()) {
-                throw new AuthFailure(403, "pin_change_required");
+                throw AuthFailure.pinChangeRequired(access.role());
             }
             attachDevice(c, user.id(), deviceId, deviceName, now);
             AuthAudit.history(c, AuthAudit.SIGN_IN_OK, user.id(), deviceId, now);

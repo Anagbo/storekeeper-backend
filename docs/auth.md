@@ -80,7 +80,7 @@ Codes the client must handle:
 | `invalid_<field>` | 400 | that field is missing or not valid |
 | `invalid_credentials` | 401 | unknown phone, wrong PIN or recovery code, **locked** user, disabled user, or a user with no shop whom no owner removed. Locked and wrong PIN are the same answer on purpose |
 | `invalid_refresh` | 401 | refresh token unknown, expired, revoked, **reused** after rotation (the whole sign-in ends), or user disabled, when none of the access reasons below applies. The client signs in again with the PIN |
-| `pin_change_required` | 403 | the PIN is a temp PIN: call `change-pin` |
+| `pin_change_required` | 403 | the PIN is a temp PIN: call `change-pin`. From login the body adds `role` (`owner` or `salesperson`, as in the Session) and nothing else; only after a correct PIN, so a wrong or expired PIN and a locked user stay `invalid_credentials` with no role. From new-recovery-code there is no `role` |
 | `device_revoked` | 403 | this `deviceId` was removed or blocked by an owner; nobody can sign in on it. Also from refresh and sync. Body adds `message` |
 | `removed_from_shop` | 403 | an owner removed the person, who belongs to no shop now. From sync and refresh; from login and change-pin only after a correct PIN. Body adds `message` |
 | `moved_shop` | 403 | sync to the old shop of a person now in another shop of the same owner. Body adds `message`, `toShopId`, `toShopName`. Refresh and sign-in succeed with the new shop |
@@ -184,7 +184,7 @@ listed: owners add them as before.
 | `deviceId` | string | yes | UUID |
 | `deviceName` | string | yes | 1 to 100 characters; renames the device |
 
-Errors: `400 invalid_phone|invalid_pin|invalid_deviceId|invalid_deviceName|invalid_body`, `401 invalid_credentials`, `403 removed_from_shop` (only after a correct PIN), `403 pin_change_required`, `403 device_revoked`, `429 too_many_attempts`.
+Errors: `400 invalid_phone|invalid_pin|invalid_deviceId|invalid_deviceName|invalid_body`, `401 invalid_credentials`, `403 removed_from_shop` (only after a correct PIN), `403 pin_change_required` (only after a correct PIN; with `role`), `403 device_revoked`, `429 too_many_attempts`.
 
 ### `POST /v1/auth/change-pin` (no bearer) → `200` Session
 
