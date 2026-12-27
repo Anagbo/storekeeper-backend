@@ -13,7 +13,8 @@ class SyncTypesTest {
     void listsMatchTheContract() {
         assertEquals(Set.of("transaction", "payment", "reminder", "signature", "stockEvent", "attentionAck"),
                 SyncTypes.EVENT_TYPES);
-        assertEquals(Set.of("product", "customer", "supplier", "debt", "shop"), SyncTypes.THING_KINDS);
+        assertEquals(Set.of("product", "customer", "supplier", "debt", "shop", "priceLevel", "itemPrice"),
+                SyncTypes.THING_KINDS);
     }
 
     @Test

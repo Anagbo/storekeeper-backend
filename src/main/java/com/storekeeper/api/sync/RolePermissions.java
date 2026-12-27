@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.storekeeper.api.access.Capability;
 import com.storekeeper.api.access.Role;
+import java.util.Arrays;
 import java.util.EnumSet;
 import java.util.Iterator;
 import java.util.Map;
@@ -93,7 +94,9 @@ public final class RolePermissions {
                     Set.of(Capability.EDIT_ITEMS, Capability.SET_COSTS, Capability.DELETE_RECORDS),
                     c -> thingNeeds(c, Capability.EDIT_ITEMS, OwnerOnly.thingFields("product")))),
             Map.entry("thing/supplier", Kind.always(Capability.RECORD_EXPENSES)),
-            Map.entry("thing/shop", Kind.always(Capability.CHANGE_SHOP_SETTINGS)));
+            Map.entry("thing/shop", Kind.always(Capability.CHANGE_SHOP_SETTINGS)),
+            Map.entry("thing/" + PriceLevels.LEVEL, Kind.always(Capability.MANAGE_PRICE_LEVELS)),
+            Map.entry("thing/" + PriceLevels.ITEM_PRICE, Kind.always(Capability.MANAGE_PRICE_LEVELS)));
 
     /**
      * Record kinds a salesperson may push (when the body needs only their capabilities): those
@@ -142,16 +145,16 @@ public final class RolePermissions {
 
     /** What an event needs; empty when no capability covers it. Any event that reverses another is a correction. */
     public static Set<Capability> neededForEvent(String type, UUID reversalOf, ObjectNode payload) {
-        if (reversalOf != null) {
+        if (reverses(reversalOf, payload)) {
             return Set.of(Capability.CORRECT_DEBTS);
         }
-        for (String f : REVERSAL_FIELDS) {
-            if (payload.hasNonNull(f)) {
-                return Set.of(Capability.CORRECT_DEBTS);
-            }
-        }
-        String kind = type.equals("transaction") ? "event/transaction/" + payload.path("type").asText() : "event/" + type;
+        String kind =type.equals("transaction") ? "event/transaction/" + payload.path("type").asText() : "event/" + type;
         return needed(kind, payload);
+    }
+
+    /** True when the event reverses another, by its envelope or by a field of its payload. */
+    static boolean reverses(UUID reversalOf, ObjectNode payload) {
+        return reversalOf != null || Arrays.stream(REVERSAL_FIELDS).anyMatch(payload::hasNonNull);
     }
 
     /** What a thing change needs; empty when no capability covers it. */

@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.storekeeper.api.access.Caller;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
@@ -146,6 +147,7 @@ public final class PushRecords {
             checkText(payload, EVENT_TEXT_FIELDS.getOrDefault(type, Set.of()));
             if (type.equals("transaction")) {
                 checkSaleLines(payload);
+                checkSaleLevels(payload);
                 checkDocumentNumber(payload, RECEIPT_NO);
                 checkDocumentNumber(payload, INVOICE_NO);
             }
@@ -205,6 +207,12 @@ public final class PushRecords {
             if (kind.equals("shop")) {
                 tidyShopDetails(c);
                 checkShopLooks(c);
+            }
+            switch (kind) {
+                case PriceLevels.LEVEL -> tidyPriceLevel(c, now);
+                case PriceLevels.ITEM_PRICE -> tidyItemPrice(c);
+                case "customer" -> tidyLevelId(c, true);
+                default -> { }
             }
             if (!RolePermissions.mayPushThing(caller.role(), kind, c)) {
                 throw new Rejected(RolePermissions.OWNER_ONLY);
@@ -310,6 +318,94 @@ public final class PushRecords {
                 throw new Rejected(INVALID);
             }
         }
+    }
+
+    /** The longest price level name, in characters after trimming. */
+    public static final int MAX_LEVEL_NAME = 40;
+
+    /**
+     * A price level's own fields, in place: {@code name} is null (the base level's) or text, trimmed,
+     * of 1 to {@link #MAX_LEVEL_NAME} characters with no control character; {@code isBase} is a
+     * boolean; {@code sort} a whole number; {@code archivedAt} null or a time. Else {@code invalid}.
+     * The rules between a shop's levels are checked against the database ({@link PriceLevels}).
+     */
+    static void tidyPriceLevel(ObjectNode changes, Instant now) {
+        JsonNode name = changes.get(PriceLevels.NAME);
+        if (name != null && !name.isNull()) {
+            String text = name.isTextual() ? name.asText().strip() : "";
+            if (text.isEmpty() || text.codePointCount(0, text.length()) > MAX_LEVEL_NAME
+                    || name.asText().codePoints().anyMatch(Character::isISOControl)) {
+                throw new Rejected(INVALID);
+            }
+            changes.put(PriceLevels.NAME, text);
+        }
+        JsonNode sort = changes.get("sort");
+        if (changes.has(PriceLevels.IS_BASE) && !changes.get(PriceLevels.IS_BASE).isBoolean()
+                || sort != null && !(sort.isIntegralNumber() && sort.canConvertToInt())) {
+            throw new Rejected(INVALID);
+        }
+        if (changes.hasNonNull(PriceLevels.ARCHIVED_AT)) {
+            notAhead(epochMs(changes.get(PriceLevels.ARCHIVED_AT)), now);
+        }
+    }
+
+    /** An item price's own fields: two ids, never null, and a price of 0 or more. */
+    static void tidyItemPrice(ObjectNode changes) {
+        if (changes.has(PriceLevels.PRODUCT_ID)) {
+            changes.put(PriceLevels.PRODUCT_ID, uuid(changes, PriceLevels.PRODUCT_ID).toString());
+        }
+        tidyLevelId(changes, false);
+        JsonNode price = changes.get(PriceLevels.PRICE); // a whole number or null, by checkMoney
+        if (price != null && (price.isNull() || price.asLong() < 0)) {
+            throw new Rejected(INVALID);
+        }
+    }
+
+    /** {@code priceLevelId}, when present, is an id (kept in its usual lower case form), or null where allowed. */
+    private static void tidyLevelId(ObjectNode changes, boolean nullable) {
+        JsonNode id = changes.get(PriceLevels.LEVEL_ID);
+        if (id != null && !(nullable && id.isNull())) {
+            changes.put(PriceLevels.LEVEL_ID, uuid(changes, PriceLevels.LEVEL_ID).toString());
+        }
+    }
+
+    /**
+     * A sale-type transaction's optional {@code priceLevelId}, and on each line {@code priceLevelId} and
+     * {@code priceSource}: absent, null, or an id and one of {@link PriceLevels#SOURCES}. An older app
+     * sends none of them. Whose levels they are is checked later. Called after {@link #checkMoney}.
+     */
+    static void checkSaleLevels(JsonNode payload) {
+        if (!SALE_TRANSACTIONS.contains(payload.path("type").asText())) {
+            return;
+        }
+        saleLevelIds(payload);
+        if (payload.hasNonNull(ITEMS_JSON)) {
+            for (JsonNode line : lines(payload.get(ITEMS_JSON))) {
+                JsonNode source = line.get(PriceLevels.PRICE_SOURCE);
+                if (source != null && !source.isNull()
+                        && !(source.isTextual() && PriceLevels.SOURCES.contains(source.asText()))) {
+                    throw new Rejected(INVALID);
+                }
+            }
+        }
+    }
+
+    /** The price levels a sale-type transaction names, on itself and on its lines; empty for any other record. */
+    static Set<UUID> saleLevelIds(JsonNode payload) {
+        Set<UUID> ids = new HashSet<>();
+        if (SALE_TRANSACTIONS.contains(payload.path("type").asText())) {
+            if (payload.hasNonNull(PriceLevels.LEVEL_ID)) {
+                ids.add(uuid(payload, PriceLevels.LEVEL_ID));
+            }
+            if (payload.hasNonNull(ITEMS_JSON)) {
+                for (JsonNode line : lines(payload.get(ITEMS_JSON))) {
+                    if (line.hasNonNull(PriceLevels.LEVEL_ID)) {
+                        ids.add(uuid(line, PriceLevels.LEVEL_ID));
+                    }
+                }
+            }
+        }
+        return ids;
     }
 
     /** The largest amount a money field may hold, either sign: 10^12 pesewas (10 billion cedis). */

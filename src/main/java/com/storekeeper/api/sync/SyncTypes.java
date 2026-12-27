@@ -12,7 +12,7 @@ public final class SyncTypes {
             Set.of("transaction", "payment", "reminder", "signature", "stockEvent", "attentionAck");
 
     public static final Set<String> THING_KINDS =
-            Set.of("product", "customer", "supplier", "debt", "shop");
+            Set.of("product", "customer", "supplier", "debt", "shop", PriceLevels.LEVEL, PriceLevels.ITEM_PRICE);
 
     private SyncTypes() {
     }

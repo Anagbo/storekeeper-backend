@@ -42,6 +42,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import org.jboss.logging.Logger;
 
 /**
@@ -227,18 +228,25 @@ public class SyncService {
             // A salesperson's sale lines get the item costs held now (SaleCostStamp); an owner's never.
             boolean stamp = !caller.isOwner() && !rejectPushedRecords;
             Map<String, Long> costs = stamp ? costsAtReceipt(c, shopId, events) : Map.of();
+            // A sale, a customer and an item price name price levels, and an item price its item, so what
+            // is named is stored first, whatever its place in the batch. The answer keeps the batch's order.
+            PriceLevels levels = new PriceLevels(c, shopId, restore);
+            String[] thingReasons = new String[things.size()];
+            applyThings(c, caller, plan, restore, levels, things, PriceLevels.LEVEL::equals, thingReasons);
             for (Checked<Event> e : events) {
                 String reason = !e.ok() ? e.reason() : rejectPushedRecords ? DEV_FORCED_REJECTION
                         : !restore && sellers.refuses(e.record()) && !identical(c, e.record(), stamp)
                                 ? PushRecords.INVALID_SOLD_BY
                         : !restore && outsidePlan(c, plan, e.record(), stamp) ? Plan.NOT_IN_PLAN
+                        : levels.refuses(e.record()) && !identical(c, e.record(), stamp) ? PushRecords.INVALID
                         : applyEvent(c, e.record(), stamp, costs);
                 record(e.id(), reason, accepted, rejected);
             }
-            for (Checked<Thing> t : things) {
-                String reason = !t.ok() ? t.reason() : rejectPushedRecords ? DEV_FORCED_REJECTION
-                        : applyThing(c, caller, plan, restore, t.record());
-                record(t.id(), reason, accepted, rejected);
+            applyThings(c, caller, plan, restore, levels, things,
+                    kind -> !kind.equals(PriceLevels.LEVEL) && !kind.equals(PriceLevels.ITEM_PRICE), thingReasons);
+            applyThings(c, caller, plan, restore, levels, things, PriceLevels.ITEM_PRICE::equals, thingReasons);
+            for (int i = 0; i < thingReasons.length; i++) {
+                record(things.get(i).id(), thingReasons[i], accepted, rejected);
             }
             PushResult result = new PushResult(accepted, rejected, cursor(c, shopId));
             Instant now = clock.now();
@@ -253,6 +261,20 @@ public class SyncService {
             return result;
         } catch (SQLException e) {
             throw new IllegalStateException("push failed", e);
+        }
+    }
+
+    /** Applies the things of the wanted kinds, in batch order, and puts each one's reason at its place. */
+    private void applyThings(Connection c, Caller caller, Plan plan, boolean restore, PriceLevels levels,
+            List<Checked<Thing>> things, Predicate<String> wanted, String[] reasons) throws SQLException {
+        for (int i = 0; i < reasons.length; i++) {
+            Checked<Thing> t = things.get(i);
+            if (!t.ok()) {
+                reasons[i] = t.reason();
+            } else if (wanted.test(t.record().kind())) {
+                reasons[i] = rejectPushedRecords ? DEV_FORCED_REJECTION
+                        : applyThing(c, caller, plan, restore, levels, t.record());
+            }
         }
     }
 
@@ -573,7 +595,8 @@ public class SyncService {
         }
     }
 
-    private String applyThing(Connection c, Caller caller, Plan plan, boolean restore, Thing t) throws SQLException {
+    private String applyThing(Connection c, Caller caller, Plan plan, boolean restore, PriceLevels levels, Thing t)
+            throws SQLException {
         ThingMerge.State current = null;
         boolean conflict = false;
         try (PreparedStatement ps = c.prepareStatement("""
@@ -606,6 +629,9 @@ public class SyncService {
         }
         ThingMerge.State base = current == null ? ThingMerge.State.empty() : current;
         ThingMerge.State merged = ThingMerge.merge(base, changes, t.at(), t.deviceId());
+        if (levels.refuses(t, current, merged)) {
+            return PushRecords.INVALID;
+        }
         if (current == null) {
             try (PreparedStatement ps = c.prepareStatement("""
                     INSERT INTO thing (id, shop_id, kind, data, field_clock, updated_at, deleted_at, seq)
