@@ -5,6 +5,7 @@ import com.storekeeper.api.access.Plan;
 import com.storekeeper.api.access.Plans;
 import com.storekeeper.api.access.Role;
 import com.storekeeper.api.auth.AuthApi.Session;
+import com.storekeeper.api.sync.PriceLevels;
 import io.agroal.api.AgroalDataSource;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.enterprise.context.ApplicationScoped;
@@ -151,6 +152,7 @@ public class AuthService {
                 throw new RegistrationRefused("registration_failed");
             }
             ShopCodes.ensure(c, shopId);
+            PriceLevels.createBase(c, shopId);
             Sql.update(c, "INSERT INTO membership (user_id, shop_id, role, created_at) VALUES (?, ?, 'owner', ?)",
                     userId, shopId, now);
             storeRecoveryCode(c, userId, code, now);
@@ -581,6 +583,7 @@ public class AuthService {
                 throw new AuthFailure(409, "shop_exists");
             }
             ShopCodes.ensure(c, shopId);
+            PriceLevels.createBase(c, shopId);
             Sql.update(c, "INSERT INTO membership (user_id, shop_id, role, created_at) VALUES (?, ?, 'owner', ?)",
                     ownerId, shopId, now);
             LOG.infof("owner %s added shop %s", ownerId, shopId);
