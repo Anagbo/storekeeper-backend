@@ -5,21 +5,21 @@ read it from the test classpath as `contract/...` (mapped in `pom.xml`), and the
 (`storekeeper-light`) copies the files into its own tests, so both sides agree on the
 wire format and the merge rules.
 
-- `events/` – one file per event type (`transaction`, `payment`, `reminder`, `signature`, `stockEvent`, `attentionAck`), and `transaction-credit-sale.json`, a sale on credit with an `invoice_no`.
-- `things/` – one file per thing kind (`product`, `customer`, `supplier`, `debt`, `shop`).
+- `events/` – one file per event type (`transaction`, `payment`, `reminder`, `signature`, `stockEvent`, `attentionAck`), `transaction-credit-sale.json`, a sale on credit with an `invoice_no`, and `transaction-price-level.json`, a sale at a price level (`transaction.json` is a sale without one, as older apps send it).
+- `things/` – one file per thing kind (`product`, `customer`, `supplier`, `debt`, `shop`, `priceLevel`, `itemPrice`).
 - `batches/` – scenarios: a merge of two devices, a tombstone against an older update, cache fields that get stripped, a debt collection (payment and income pair), the owner's restore push after a server wipe (`restore-push.json`, see "Restore push"), and pull answers with `latestSeq` and `serverEpoch` (`pull-latest-seq.json`, see "Pull").
 - `capabilities.json` – capability names, the role table, limit names, plan reasons and which capability each record kind needs.
 - `shared-phone.json` – the seller PIN hashing parameters with test vectors (PIN, salt, hash) for the phone's own hashing, and where `soldBy` is allowed. `batches/shared-phone-sale.json` – a sale with `soldBy` accepted and one rejected with `invalid_soldBy`. See "Shared phone".
 - `auth/` – one file per sign-in endpoint (`method`, `path`, `bearer` (`null`, `owner` or `salesperson`), `request`, `status`, `response`; `null` means no body), and `auth/errors/` one per error the client must handle (wrong PIN, locked, rate limited, revoked device, reused refresh token, unregistered shop, a user id that is taken, a staff phone that is in use, a new PIN that is the same as the current or temp one, `not_in_plan` and `limit_reached` (see "Capabilities and plans"), `not_shared` for a seller PIN change from a phone that is not shared and `pin_version_conflict` for one started from an older `pinVersion` (see "Shared phone"), `device_in_other_shops` for removing a phone someone outside the owner's shops also uses (see "Removing a phone"), `removed_from_shop` and `moved_shop` (see "Why access was lost"), `owner_only` for a restore push by a salesperson (see "Restore push"), `too_many_phones` for a 703rd phone of a shop (see "Receipt identity"), `unauthorized` for a missing or invalid token, `forbidden` for a salesperson on an owner endpoint or a shop not in the token). Every error body is `{"error": "<code>"}`, except the three access reasons (`device_revoked`, `removed_from_shop`, `moved_shop`), which also carry `message` (plain English the phone may show) and, for `moved_shop`, `toShopId` and `toShopName`, and `pin_change_required` from `login`, which also carries `role` (decision 32). `AuthContractTest` calls each endpoint with the request (ids, phones, PINs and tokens swapped for live ones) and checks the answer has exactly the fixture's status, field names and JSON types; values may differ, except an error's code, which must match. The tables are in `docs/auth.md`.
 
 Payload fields follow what the app stores. The server stores payloads as JSON and only checks
-times, money, `items_json`, `receipt_no`, `invoice_no` and the shop's `address`, `phone`, `appPalette` and `exportLook`. Ids are fixed, so tests replace them (and `shopId`) with fresh
+times, money, `items_json`, `receipt_no`, `invoice_no` and the shop's `address`, `phone`, `appPalette` and `exportLook`, and the price level fields (see "Price levels"). Ids are fixed, so tests replace them (and `shopId`) with fresh
 ones before pushing.
 
 ## Decisions (owner, 30 Nov 2026)
 1. **Times are epoch milliseconds** (JSON integers) everywhere: `createdAt`, `updatedAt`, `deletedAt`, a change's `at` and field-clock `t`. ISO strings are rejected. The server stores them as `timestamptz` and returns the same epoch ms on pull.
 2. **Names stay as the app stores them.** Exceptions to camelCase: `total_amount`, `cost_price_pesewas`, `cost_at_sale_pesewas`, `items_json`. Sale lines are a JSON string in `items_json`; the server parses it for validation and filtering and returns it as the same string, with two exceptions. A sale pushed by a salesperson (`sale`, `installment_sale`, `installment_addon`, not a reversal): the server fills each empty `cost_at_sale_pesewas` (null or missing) of a line that has a `productId` with the item's cost it holds at receipt, once and never replacing a stored value, and returns that sale to the owner as re-serialised compact JSON (key order and number formats kept) with the costs in it; if no cost is filled, the string is stored as sent. A salesperson's own pull has the cost key removed (re-serialised). Date-only values (`dueDate`, `firstDueDate`, `nextDueDate`) are `yyyy-mm-dd` strings.
-3. **Event types:** `transaction` (its own `type` stays inside the payload: `sale`, `installment_sale`, `installment_addon`, `manual_debt`, `debt_adjustment`, `income`, `income_reversal`, `expense`, `supplier_payment`), `payment`, `reminder`, `signature`, `stockEvent`, and `attentionAck` (accepted, nothing sends it yet). Thing kinds: `product`, `customer`, `supplier`, `debt`, `shop`.
+3. **Event types:** `transaction` (its own `type` stays inside the payload: `sale`, `installment_sale`, `installment_addon`, `manual_debt`, `debt_adjustment`, `income`, `income_reversal`, `expense`, `supplier_payment`), `payment`, `reminder`, `signature`, `stockEvent`, and `attentionAck` (accepted, nothing sends it yet). Thing kinds: `product`, `customer`, `supplier`, `debt`, `shop`, `priceLevel`, `itemPrice`.
 4. **Deletion is `deletedAt` only.** A product with `active: false` is not deleted (the app is dropping `active`).
 5. **A debt collection writes two events for the same money:** a `payment` (it carries `signedAmountPesewas`) and an `income` transaction (it does not). Only records with `signedAmountPesewas` count toward balances. Never add the payment and the income together: the income is money in, the payment is the debt going down. See `batches/debt-collection.json`.
 
@@ -68,6 +68,26 @@ ones before pushing.
 ## Decisions (owner, 26 Dec 2026)
 31. **A new recovery code after a support reset.** An owner who lost the PIN and the recovery code gets a temp PIN from support: `login` answers `403 pin_change_required`, as for a salesperson's temp PIN. When that owner then sends `change-pin` and has no recovery code left, the reply carries `recoveryCode`, the same field and shape (`XXXX-XXXX-XXXX`) as in the `register-shop` and `recover-owner-pin` replies, and `needsRecoveryCode` is `false`. The app shows it once, as it does there. In every other `change-pin` reply `recoveryCode` is absent (not null): an owner who still has a code, an ordinary PIN change, and always a salesperson. A temp PIN from support works for 24 hours; after that it is `401 invalid_credentials`, like any wrong PIN.
 32. **The role in `pin_change_required`.** When `login` is sent a correct temp PIN the answer is `403 {"error": "pin_change_required", "role": "owner"}` (or `"salesperson"`), the same values as `role` in the session reply, so the app can word "Choose your own PIN" for the right person. Nothing else is in the body. The role is never sent before the PIN is correct: a wrong PIN, an expired temp PIN, a locked account and an unknown number stay `401 {"error": "invalid_credentials"}`. `new-recovery-code` answers `pin_change_required` without a role.
+
+## Decisions (owner, 27 Dec 2026)
+33. **Price levels.** A shop may sell the same item at more than one price. Its levels and the items' prices at them are synced records, on every plan. See "Price levels" below.
+
+## Price levels
+Every shop has exactly one base level, made by the server with the shop (and for every older shop). Its price is the item's own price (`defaultPricePesewas`), its `name` is `null` (the app shows its own word), and it is never renamed, archived or deleted. Its id is made from the shop's id, so a shop registered again after a wipe gets the same one; read it from the pull, never work it out. The server never computes a price: it stores what the app sends and checks the rules here. A record that breaks one is `invalid`, and the rest of the batch is stored.
+
+| Record | Fields | Rules |
+|---|---|---|
+| thing `priceLevel` (`things/priceLevel.json`) | `name`, `isBase`, `sort` (whole number), `archivedAt` (epoch ms or null), `createdAt` | `name` is trimmed, 1 to 40 characters, no control character, and unique among the shop's levels that are not archived (upper and lower case are the same). At most 5 levels that are not archived, the base level included. Never a second `isBase: true`. Never deleted (`deletedAt`): archive it. On the base level only `sort` may change; its other fields may be sent again as they are |
+| thing `itemPrice` (`things/itemPrice.json`) | `productId`, `priceLevelId`, `pricePesewas` (0 or more), `createdAt`, `deletedAt` | An item and a level of the shop, not the base level. One record per item and level: change the one that exists, never make a second. The two ids never change. `deletedAt` removes the price |
+| thing `customer` | `priceLevelId`: the customer's default level, or null (the base level) | A level of the shop |
+| transaction `sale`, `installment_sale`, `installment_addon` (`events/transaction-price-level.json`) | `priceLevelId` in the payload; `priceLevelId` and `priceSource` on each line of `items_json` | Levels of the shop. `priceSource` is `level` (the level's own price), `fallback` (the level has no price for the item, so the base price) or `manual` (typed). `unitPricePesewas` stays the price charged |
+
+- **Fallback.** No `itemPrice` for an item at a level means the item's own price applies. The app works that out; nothing is stored for it.
+- **Older apps.** Every new field on a customer, a sale or a line is optional. A sale or line without `priceLevelId` (or with null) was made at the base level, and one without `priceSource` has the source `level`. The server stores such a sale as sent, without filling the fields in, because events are immutable.
+- **Archive.** An archived level still comes back on pull, so old sales can show its name. It is refused for a new item price or a customer change made at or after `archivedAt` (by the change's `at`), and for a sale whose own `createdAt` is at or after `archivedAt`. A sale made before the archive is accepted whenever it arrives, and so is a reversal. A customer who has the level already keeps it.
+- **Order.** Within a batch the server stores levels first and item prices last, so a new level may be sent with the sales and prices that name it. Across batches, send a level before anything that names it. Pull stays in `seq` order for all records, so a record can arrive before the level it names (an older customer or sale, after a level was changed): resolve names once `hasMore` is false.
+- **Who.** `priceLevel` and `itemPrice` need `manage_price_levels` (owner only; a salesperson's push is `owner_only`, and their pull has both kinds). A customer's level needs `manage_customers`, like the customer's other fields. `change_sale_price_level` is asked by the app only: a sale's level may come from its customer, so the server cannot tell a hand switch and never refuses a sale for it.
+- **Restore push.** The levels and items that records name are not looked up, and the limit of 5 is not checked, because the records were accepted before the wipe and may arrive in any order.
 
 ## Receipt identity
 Four shapes (rules_global.receipt_identity):
@@ -198,9 +218,9 @@ and a sign-in on `…d1` answers `403 {"error": "device_revoked"}`. Each item ke
 ## Capabilities and plans
 `capabilities.json` is the machine-readable copy of this section: the list, the role table, the limit names, the reasons and the record kind mapping. The PWA copies it.
 
-**Capabilities** (25): `sell`, `take_debt_payment`, `view_today`, `view_today_spent`, `view_owed`, `manage_customers`, `delete_records`, `add_manual_debt`, `correct_debts`, `view_items`, `edit_items`, `set_costs`, `receive_stock`, `count_stock`, `record_expenses`, `view_suppliers`, `view_reports`, `view_profit`, `manage_staff`, `manage_shops`, `change_shop_settings`, `acknowledge_attention`, `choose_palette` (change the app's colour look), `choose_export_look` (change the look of exported reports), `invoices` (issue an invoice for a credit sale). An unknown name is a no. Sign in, sign out and Today's selling on this phone are never gated.
+**Capabilities** (27): `sell`, `take_debt_payment`, `view_today`, `view_today_spent`, `view_owed`, `manage_customers`, `delete_records`, `add_manual_debt`, `correct_debts`, `view_items`, `edit_items`, `set_costs`, `receive_stock`, `count_stock`, `record_expenses`, `view_suppliers`, `view_reports`, `view_profit`, `manage_staff`, `manage_shops`, `change_shop_settings`, `acknowledge_attention`, `choose_palette` (change the app's colour look), `choose_export_look` (change the look of exported reports), `invoices` (issue an invoice for a credit sale), `manage_price_levels` (add, rename and archive price levels, set item prices per level), `change_sale_price_level` (switch a sale's price level by hand). An unknown name is a no. Sign in, sign out and Today's selling on this phone are never gated.
 
-**Roles:** an owner has all 25. A salesperson has `sell`, `take_debt_payment`, `view_today`, `view_owed`, `manage_customers`, `view_items`, `receive_stock` (exactly what they could do before capabilities) and `invoices`.
+**Roles:** an owner has all 27. A salesperson has `sell`, `take_debt_payment`, `view_today`, `view_owed`, `manage_customers`, `view_items`, `receive_stock` (exactly what they could do before capabilities) and `invoices`.
 
 `invoices` is asked by the app only, like the two looks: no record kind needs it, and the server never refuses a sale because it carries an `invoice_no`. Every plan allows it, `free` included.
 
@@ -209,7 +229,7 @@ and a sign-in on `…d1` answers `403 {"error": "device_revoked"}`. Each item ke
 **Session reply** (register-shop, login, change-pin, recover-owner-pin, refresh), next to `role` (kept for older phones):
 - `capabilities`: list of names the person has now, in the order above.
 - `limits`: object of the plan's limits that are set, such as `{"max_shops": 1}`; `{}` for `pilot`.
-- `planCapabilities`: list of names the shop owner's plan allows, before the role is applied, in the order above (all 25 for `pilot`).
+- `planCapabilities`: list of names the shop owner's plan allows, before the role is applied, in the order above (all 27 for `pilot`).
 - `planId`: the plan of the owner, such as `"pilot"`.
 
 `capabilities` and `planCapabilities` answer two questions. `capabilities`: may this person do it (role AND plan)? `planCapabilities`: does the shop's plan allow it at all? It is the same list for the owner and every salesperson of the shop, so a salesperson's phone can tell whether to show the shop's look, although no salesperson has `choose_palette` or `choose_export_look`. Never use it to decide what the person may do.
@@ -306,7 +326,7 @@ An owner may push everything (within the plan). A salesperson may push only what
 | transaction `manual_debt`, `debt_adjustment`, `income_reversal` | no |
 | `stockEvent` kind `count`, `adjust` | no |
 | `attentionAck` | no |
-| thing `product` (prices and everything else), `supplier`, `shop` | no |
+| thing `product` (prices and everything else), `supplier`, `shop`, `priceLevel`, `itemPrice` | no |
 | any event with `reversalOf`, `reversalOfTransactionId` or `reversalOfCollectionId` set | no |
 | any owner-only field (listed under Pull) | no. In an event `null` is fine: a salesperson's sale line may carry `cost_at_sale_pesewas: null`. In a thing change even `null` is refused, because it would clear the owner's value |
 
@@ -321,7 +341,7 @@ An owner may push everything (within the plan). A salesperson may push only what
   "serverEpoch": "d695592c-8110-4848-b799-c4838037ac38"
 }
 ```
-`latestSeq` is the highest `seq` stored for the shop, 0 when it has no records. It is on every pull answer, also an empty page, and does not depend on `since`, `limit` or the role (in the middle of a long pull it is above `cursor`). `latestSeq < since` means the phone's cursor is not from this server's data (a server reset): pull again from `since=0`. See `batches/pull-latest-seq.json`.
+`latestSeq` is the highest `seq` stored for the shop, 0 when it has no records (a registered shop always has its base price level). It is on every pull answer, also an empty page, and does not depend on `since`, `limit` or the role (in the middle of a long pull it is above `cursor`). `latestSeq < since` means the phone's cursor is not from this server's data (a server reset): pull again from `since=0`. See `batches/pull-latest-seq.json`.
 
 `serverEpoch` is the database's public UUID. Every pull page returns it, including an empty page. All shops share it. It survives an app restart and changes when a wiped database is initialized again. Save it alongside each shop's cursor. If a pull returns a different epoch from the one saved with that cursor, discard the page and pull the shop again from `since=0`, even when `latestSeq >= since`. Older apps can ignore the field.
 

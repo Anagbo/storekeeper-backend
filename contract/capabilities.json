@@ -43,6 +43,8 @@
     "thing/product": "edit_items; set_costs for cost fields; delete_records when deletedAt is set",
     "thing/supplier": "record_expenses",
     "thing/shop": "change_shop_settings",
+    "thing/priceLevel": "manage_price_levels",
+    "thing/itemPrice": "manage_price_levels",
     "POST /v1/shops/{shopId}/staff": "manage_staff, limit max_salespersons",
     "POST /v1/shops": "manage_shops, limit max_shops",
     "GET /v1/shops/{shopId}/devices/{deviceId}/sellers": "manage_staff",

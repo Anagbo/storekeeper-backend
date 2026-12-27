@@ -1,0 +1,24 @@
+{
+  "id": "0193a8c0-0000-7000-8000-000000000121",
+  "shopId": "0193a8c0-0000-7000-8000-0000000000a1",
+  "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
+  "actorId": "0193a8c0-0000-7000-8000-0000000000c1",
+  "type": "transaction",
+  "v": 1,
+  "createdAt": 1796025600120,
+  "reversalOf": null,
+  "payload": {
+    "type": "sale",
+    "amountPesewas": 2900,
+    "total_amount": 2900,
+    "payment_method": "cash",
+    "cashReceivedPesewas": 2900,
+    "momoReceivedPesewas": 0,
+    "customer_name": "",
+    "customer_phone": "",
+    "priceLevelId": "0193a8c0-0000-7000-8000-000000000801",
+    "items_json": "[{\"productId\":\"0193a8c0-0000-7000-8000-000000000201\",\"name\":\"Milo 400g\",\"quantityMilli\":2000,\"unit\":\"piece\",\"unitPricePesewas\":1000,\"total_amount\":2000,\"cost_at_sale_pesewas\":900,\"priceLevelId\":\"0193a8c0-0000-7000-8000-000000000801\",\"priceSource\":\"level\"},{\"productId\":null,\"name\":\"Other amount\",\"subtitle\":\"From Sell\",\"quantityMilli\":1000,\"unit\":\"piece\",\"unitPricePesewas\":900,\"total_amount\":900,\"cost_at_sale_pesewas\":null,\"priceLevelId\":\"0193a8c0-0000-7000-8000-000000000801\",\"priceSource\":\"manual\"}]",
+    "note": "",
+    "receipt_no": "7QX2-A-0003"
+  }
+}

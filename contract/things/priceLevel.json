@@ -1,0 +1,14 @@
+{
+  "id": "0193a8c0-0000-7000-8000-000000000801",
+  "shopId": "0193a8c0-0000-7000-8000-0000000000a1",
+  "kind": "priceLevel",
+  "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
+  "at": 1796022000000,
+  "changes": {
+    "name": "Wholesale",
+    "isBase": false,
+    "sort": 1,
+    "archivedAt": null,
+    "createdAt": 1796022000000
+  }
+}

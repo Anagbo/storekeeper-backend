@@ -7,6 +7,7 @@
   "changes": {
     "name": "Ama Mensah",
     "phone": "0241234567",
+    "priceLevelId": null,
     "createdAt": 1796022300000,
     "deletedAt": null
   }
