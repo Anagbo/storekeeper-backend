@@ -119,12 +119,12 @@ class StaffAndDevicesTest {
         given().auth().oauth2(s.access).queryParam("shopId", s.owner.shopId.toString())
                 .get("/v1/sync/pull")
                 .then().statusCode(200)
-                .body("things[0].data.defaultPricePesewas", equalTo(1200))
-                .body("things[0].data", not(hasKey("cost_price_pesewas")));
+                .body("things.find { it.id == '%s' }.data.defaultPricePesewas".formatted(product), equalTo(1200))
+                .body("things.find { it.id == '%s' }.data".formatted(product), not(hasKey("cost_price_pesewas")));
         given().auth().oauth2(s.owner.access()).queryParam("shopId", s.owner.shopId.toString())
                 .get("/v1/sync/pull")
                 .then().statusCode(200)
-                .body("things[0].data.cost_price_pesewas", equalTo(900));
+                .body("things.find { it.id == '%s' }.data.cost_price_pesewas".formatted(product), equalTo(900));
     }
 
     @Test
