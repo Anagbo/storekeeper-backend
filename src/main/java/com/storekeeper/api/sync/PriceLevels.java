@@ -71,18 +71,15 @@ public final class PriceLevels {
     }
 
     /**
-     * True when a sale names a level that is not the shop's, or one archived before the sale was made
-     * (the sale's own time: one made offline before the archive is never lost). A reversal undoes an
-     * older sale, so it may name an archived level.
+     * True when a sale names a level that is not the shop's. An archived level is accepted: the sale
+     * is history of what happened, and one made offline is never lost.
      */
     boolean refuses(Event e) throws SQLException {
         if (restore || !e.type().equals("transaction")) {
             return false;
         }
-        boolean reversal = RolePermissions.reverses(e.reversalOf(), e.payload());
         for (UUID id : PushRecords.saleLevelIds(e.payload())) {
-            Level level = levels().get(id);
-            if (level == null || !reversal && !level.open(e.createdAt())) {
+            if (!levels().containsKey(id)) {
                 return true;
             }
         }

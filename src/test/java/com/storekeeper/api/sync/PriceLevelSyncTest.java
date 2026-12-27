@@ -317,20 +317,37 @@ class PriceLevelSyncTest {
     }
 
     @Test
-    void anOfflineSaleMadeBeforeTheArchiveIsAcceptedAndALaterOneRefused() {
+    void aSaleNamingAnArchivedLevelOfTheShopIsAlwaysAccepted() {
         ObjectNode level = level("Wholesale", AT);
-        ObjectNode early = sale(level, AT + 50);
-        assertEquals(OK, push(level));
-        assertEquals(OK, pushSale(early));
+        ObjectNode product = thing("product", AT, c -> { });
+        assertEquals(OK, push(level, product));
         assertEquals(OK, push(change(level, AT + 100, c -> c.put("archivedAt", AT + 100))));
-        assertEquals(OK, pushSale(sale(level, AT + 99)), "made before the archive, pushed after it");
-        assertEquals(INVALID, pushSale(sale(level, AT + 100)));
-        assertEquals(INVALID, pushSale(sale(level, AT + 101)));
+        for (long createdAt : List.of(AT + 99, AT + 100, AT + 101)) {
+            assertEquals(OK, pushSale(sale(level, createdAt)), "made at " + createdAt);
+        }
+        for (String type : List.of("installment_sale", "installment_addon")) {
+            ObjectNode sale = sale(level, AT + 101);
+            payload(sale).put("type", type);
+            assertEquals(OK, pushSale(sale), type);
+        }
         ObjectNode lineOnly = sale(level, AT + 101);
         payload(lineOnly).remove("priceLevelId");
-        assertEquals(INVALID, pushSale(lineOnly), "a line's level counts too");
-        ObjectNode reversal = sale(level, AT + 101).put("reversalOf", id(early));
-        assertEquals(OK, pushSale(reversal), "undoing an old sale");
+        assertEquals(OK, pushSale(lineOnly), "only a line names it");
+
+        // The archive still stops new things.
+        assertEquals(INVALID, push(price(product, level, 1000, AT + 101)));
+        assertEquals(INVALID, push(thing("customer", AT + 101, c -> c.put("priceLevelId", id(level)))));
+
+        UUID other = UUID.randomUUID();
+        ObjectNode theirs = level("Wholesale", AT).put("shopId", other.toString());
+        assertEquals(OK, reasons(push(TestTokens.owner(other), other, List.of(), List.of(theirs))));
+        ObjectNode unknown = level("Never pushed", AT);
+        for (ObjectNode notOurs : List.of(theirs, unknown)) {
+            assertEquals(INVALID, pushSale(sale(notOurs, AT + 101)));
+            ObjectNode onALine = sale(level, AT + 101);
+            setLines(onALine, lines -> ((ObjectNode) lines.get(1)).put("priceLevelId", id(notOurs)));
+            assertEquals(INVALID, pushSale(onALine), "a line's level counts too");
+        }
     }
 
     @Test
@@ -341,7 +358,7 @@ class PriceLevelSyncTest {
         assertEquals(OK, pushSale(sale));
         assertEquals(OK, push(change(level, AT + 100, c -> c.put("archivedAt", AT + 100))));
         assertEquals(OK, pushSale(sale), "a retry whose first answer was lost");
-        assertEquals(INVALID, pushSale(sale(level, AT + 200)));
+        assertEquals(OK, pushSale(sale(level, AT + 200)), "and a new one");
     }
 
     // ---- order, roles, restore
@@ -389,7 +406,7 @@ class PriceLevelSyncTest {
         ObjectNode level = level("Wholesale", AT);
         assertEquals(OK, push(product, level, price(product, level, 1000, AT), onBase(1, c -> c.put("sort", 7))));
         assertEquals(OK, push(change(level, AT + 100, c -> c.put("archivedAt", AT + 100))));
-        assertEquals(OK, pushSale(sale(level, AT + 99)));
+        assertEquals(OK, pushSale(sale(level, AT + 101)), "a sale after the archive");
         JsonNode before = pull(owner, shop, 0, 500);
 
         // The wipe: the shop's records are gone, and registering it again made its base level.
