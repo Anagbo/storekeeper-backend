@@ -73,7 +73,9 @@ class PlanPushTest {
             new Sample("supplier", Capability.RECORD_EXPENSES, true, (t, s) -> t.thing(s, "supplier", c -> { })),
             new Sample("shop", Capability.CHANGE_SHOP_SETTINGS, true,
                     (t, s) -> t.changes(s, "shop", c -> c.put("momoReceivingNumber", "0209999999"))),
-            new Sample("attentionAck", Capability.ACKNOWLEDGE_ATTENTION, false,
+            new Sample("price level", Capability.MANAGE_PRICE_LEVELS, true,
+                    (t, s) -> t.thing(s, "priceLevel", c -> { })),
+            new Sample("attentionAck",Capability.ACKNOWLEDGE_ATTENTION, false,
                     (t, s) -> t.event(s, "attentionAck", p -> { })));
 
     final UUID device = UUID.randomUUID();
