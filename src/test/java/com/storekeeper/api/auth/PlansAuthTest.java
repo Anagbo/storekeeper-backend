@@ -21,7 +21,7 @@ class PlansAuthTest {
             "manage_customers", "delete_records", "add_manual_debt", "correct_debts", "view_items", "edit_items",
             "set_costs", "receive_stock", "count_stock", "record_expenses", "view_suppliers", "view_reports",
             "view_profit", "manage_staff", "manage_shops", "change_shop_settings", "acknowledge_attention",
-            "choose_palette", "choose_export_look", "invoices");
+            "choose_palette", "choose_export_look", "invoices", "manage_price_levels", "change_sale_price_level");
 
     static final List<String> SALESPERSON = List.of("sell", "take_debt_payment", "view_today", "view_owed",
             "manage_customers", "view_items", "receive_stock", "invoices");
@@ -91,6 +91,24 @@ class PlansAuthTest {
                     assertEquals(true, ((List<?>) session.get(list)).contains("invoices"),
                             plan + " " + session.get("role") + " " + list);
                 }
+            }
+        }
+    }
+
+    /** Owner decision, 27 Dec 2026: every plan allows price levels; the owner has both names, a salesperson neither. */
+    @Test
+    void everyPlanAllowsPriceLevelsForTheOwnerOnly() {
+        StaffFixture s = StaffFixture.create(client);
+        for (String plan : List.of("paid", "pilot", "free")) {
+            TestPlans.put(owner(s.owner), plan);
+            Map<String, Object> owner = client.login(s.owner.phone, AuthClient.PIN, s.owner.deviceId).statusCode(200)
+                    .extract().jsonPath().getMap("");
+            Map<String, Object> staff = client.login(s.phone, StaffFixture.NEW_PIN, s.deviceId).statusCode(200)
+                    .extract().jsonPath().getMap("");
+            for (String name : List.of("manage_price_levels", "change_sale_price_level")) {
+                assertEquals(true, ((List<?>) owner.get("capabilities")).contains(name), plan + " owner " + name);
+                assertEquals(false, ((List<?>) staff.get("capabilities")).contains(name), plan + " staff " + name);
+                assertEquals(true, ((List<?>) staff.get("planCapabilities")).contains(name), plan + " plan " + name);
             }
         }
     }

@@ -43,7 +43,14 @@ public enum Capability {
     /** Change the look of exported reports. As {@link #CHOOSE_PALETTE}, never a reason to refuse a record. */
     CHOOSE_EXPORT_LOOK,
     /** Issue an invoice for a credit sale. No pushed record needs it, an {@code invoice_no} included: the app asks. */
-    INVOICES;
+    INVOICES,
+    /** Add, rename and archive price levels, and set an item's price at a level. */
+    MANAGE_PRICE_LEVELS,
+    /**
+     * Switch a sale's price level by hand. No pushed record needs it: a sale's level may come from the
+     * customer, so the server cannot tell a hand switch. The app asks.
+     */
+    CHANGE_SALE_PRICE_LEVEL;
 
     /** What a salesperson may do: exactly what they could push before capabilities existed, and {@link #INVOICES}. */
     public static final Set<Capability> SALESPERSON = Set.copyOf(EnumSet.of(SELL, TAKE_DEBT_PAYMENT, VIEW_TODAY,

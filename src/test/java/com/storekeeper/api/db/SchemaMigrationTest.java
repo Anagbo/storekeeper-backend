@@ -164,8 +164,8 @@ class SchemaMigrationTest {
                 list("SELECT plan_id || ' ' || capabilities::text || ' ' || limits::text FROM plans "
                         + "WHERE plan_id = ANY (string_to_array(?, ',')) ORDER BY plan_id", "pilot,paid"));
         // V13: free is everything the roles allow except reports, profit and costs, one salesperson, one shop.
-        // V22 adds invoices to it (20 names).
-        assertEquals(List.of("20 false {\"max_shops\": 1, \"max_salespersons\": 1}"),
+        // V22 adds invoices to it, V26 the two price level names (22 names).
+        assertEquals(List.of("22 false {\"max_shops\": 1, \"max_salespersons\": 1}"),
                 list("SELECT jsonb_array_length(capabilities) || ' ' "
                         + "|| jsonb_exists_any(capabilities, ARRAY['view_reports', 'view_profit', 'set_costs']) || ' ' || limits::text "
                         + "FROM plans WHERE plan_id = ?", "free"));
@@ -206,6 +206,18 @@ class SchemaMigrationTest {
             String plan = "INSERT INTO plans (plan_id, capabilities) VALUES (?, ?::jsonb)";
             run(c, plan, "invoices-" + UUID.randomUUID(), "[\"sell\", \"choose_export_look\", \"invoices\"]");
             refused(c, "23514", plan, "bad-" + UUID.randomUUID(), "[\"invoices\", \"invoice\"]");
+        }
+    }
+
+    @Test
+    void v26LetsAPlanListThePriceLevelNamesAndGivesThemToFree() throws SQLException {
+        assertEquals("true", single("SELECT (capabilities @> "
+                + "'[\"manage_price_levels\", \"change_sale_price_level\"]'::jsonb)::text FROM plans WHERE plan_id = ?",
+                "free"));
+        try (Connection c = dataSource.getConnection()) {
+            String plan = "INSERT INTO plans (plan_id, capabilities) VALUES (?, ?::jsonb)";
+            run(c, plan, "levels-" + UUID.randomUUID(), "[\"manage_price_levels\", \"change_sale_price_level\"]");
+            refused(c, "23514", plan, "bad-" + UUID.randomUUID(), "[\"manage_price_level\"]");
         }
     }
 
