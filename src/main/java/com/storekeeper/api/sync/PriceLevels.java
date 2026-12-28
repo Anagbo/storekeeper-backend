@@ -32,6 +32,8 @@ public final class PriceLevels {
     static final String IS_BASE = "isBase";
     static final String ARCHIVED_AT = "archivedAt";
     static final String LEVEL_ID = "priceLevelId";
+    /** A customer's levels besides the base level. */
+    static final String ALLOWED_LEVEL_IDS = "allowedPriceLevelIds";
     static final String PRODUCT_ID = "productId";
     static final String PRICE = "pricePesewas";
     static final String PRICE_SOURCE = "priceSource";
@@ -41,6 +43,9 @@ public final class PriceLevels {
 
     /** The most levels a shop may have that are not archived, the base level included. */
     public static final int MAX_ACTIVE = 5;
+
+    /** The most level ids a customer's list may hold; above {@link #MAX_ACTIVE}, as archived ids may stay in it. */
+    public static final int MAX_ALLOWED_LEVELS = 20;
 
     private record Level(boolean base, Long archivedAt) {
         boolean open(long at) {
@@ -91,7 +96,7 @@ public final class PriceLevels {
         return switch (t.kind()) {
             case LEVEL -> refusesLevel(t, current, merged);
             case ITEM_PRICE -> refusesItemPrice(t, current, merged);
-            case "customer" -> refusesCustomer(t, current);
+            case "customer" -> refusesCustomer(t, current, merged);
             default -> false;
         };
     }
@@ -156,14 +161,26 @@ public final class PriceLevels {
                 fields.get(PRODUCT_ID).asText(), fields.get(LEVEL_ID).asText());
     }
 
-    /** A customer's default level is checked when it is set, not when the same one is sent again. */
-    private boolean refusesCustomer(Thing t, ThingMerge.State current) throws SQLException {
+    /**
+     * A customer's levels are the shop's. An archived one is accepted in the list, and refused in
+     * {@code priceLevelId} only when the change would make it the customer's: sending the stored one
+     * again, or a change that loses the merge, never blocks the edit that comes with it.
+     */
+    private boolean refusesCustomer(Thing t, ThingMerge.State current, ThingMerge.State merged) throws SQLException {
+        if (restore) {
+            return false;
+        }
+        for (JsonNode allowed : t.changes().path(ALLOWED_LEVEL_IDS)) { // nothing when absent or null
+            if (!levels().containsKey(UUID.fromString(allowed.asText()))) {
+                return true;
+            }
+        }
         JsonNode id = t.changes().get(LEVEL_ID);
-        if (restore || id == null || id.isNull() || current != null && id.equals(current.fields().get(LEVEL_ID))) {
+        if (id == null || id.isNull() || current != null && id.equals(current.fields().get(LEVEL_ID))) {
             return false;
         }
         Level level = levels().get(UUID.fromString(id.asText()));
-        return level == null || !level.open(t.at());
+        return level == null || !level.open(t.at()) && id.equals(merged.fields().get(LEVEL_ID));
     }
 
     private static boolean changed(String field, ThingMerge.State current, ThingMerge.State merged) {

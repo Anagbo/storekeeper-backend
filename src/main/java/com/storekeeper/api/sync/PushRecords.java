@@ -3,12 +3,14 @@ package com.storekeeper.api.sync;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.storekeeper.api.access.Caller;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -211,7 +213,7 @@ public final class PushRecords {
             switch (kind) {
                 case PriceLevels.LEVEL -> tidyPriceLevel(c, now);
                 case PriceLevels.ITEM_PRICE -> tidyItemPrice(c);
-                case "customer" -> tidyLevelId(c, true);
+                case "customer" -> tidyCustomerLevels(c);
                 default -> { }
             }
             if (!RolePermissions.mayPushThing(caller.role(), kind, c)) {
@@ -359,6 +361,30 @@ public final class PushRecords {
         if (price != null && (price.isNull() || price.asLong() < 0)) {
             throw new Rejected(INVALID);
         }
+    }
+
+    /**
+     * A customer's {@code priceLevelId} (an id or null) and {@code allowedPriceLevelIds}: null, or an
+     * array of at most {@link PriceLevels#MAX_ALLOWED_LEVELS} different ids, kept in their usual
+     * lower case form; else {@code invalid}.
+     */
+    private static void tidyCustomerLevels(ObjectNode changes) {
+        tidyLevelId(changes, true);
+        JsonNode list = changes.get(PriceLevels.ALLOWED_LEVEL_IDS);
+        if (list == null || list.isNull()) {
+            return;
+        }
+        if (!list.isArray() || list.size() > PriceLevels.MAX_ALLOWED_LEVELS) {
+            throw new Rejected(INVALID);
+        }
+        Set<UUID> ids = new LinkedHashSet<>();
+        for (JsonNode v : list) {
+            if (!v.isTextual() || !ids.add(uuidOf(v.asText()))) {
+                throw new Rejected(INVALID);
+            }
+        }
+        ArrayNode tidy = changes.putArray(PriceLevels.ALLOWED_LEVEL_IDS);
+        ids.forEach(id -> tidy.add(id.toString()));
     }
 
     /** {@code priceLevelId}, when present, is an id (kept in its usual lower case form), or null where allowed. */
@@ -621,8 +647,12 @@ public final class PushRecords {
     }
 
     private static UUID uuid(JsonNode n, String field) {
+        return uuidOf(text(n, field));
+    }
+
+    private static UUID uuidOf(String text) {
         try {
-            return UUID.fromString(text(n, field));
+            return UUID.fromString(text);
         } catch (IllegalArgumentException e) {
             throw new Rejected(INVALID);
         }

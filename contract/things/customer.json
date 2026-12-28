@@ -8,6 +8,7 @@
     "name": "Ama Mensah",
     "phone": "0241234567",
     "priceLevelId": null,
+    "allowedPriceLevelIds": ["0193a8c0-0000-7000-8000-000000000801", "0193a8c0-0000-7000-8000-000000000802"],
     "createdAt": 1796022300000,
     "deletedAt": null
   }

@@ -61,6 +61,10 @@ final class Fixtures {
         ObjectNode n = load(path);
         n.put("id", UUID.randomUUID().toString());
         n.put("shopId", shop.toString());
+        if (n.path("kind").asText().equals("customer")) {
+            // The fixture's example levels are not this shop's: none is listed.
+            ((ObjectNode) n.get("changes")).putArray("allowedPriceLevelIds");
+        }
         return n;
     }
 

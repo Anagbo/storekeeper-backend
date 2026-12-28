@@ -259,6 +259,114 @@ class PriceLevelSyncTest {
         assertTrue(byId(pull(owner, shop, 0, 500), customer).at("/data/priceLevelId").isNull());
     }
 
+    @Test
+    void aCustomersTwoLevelsAreStoredAndPulledBackAlsoFromASalesperson() {
+        ObjectNode wholesale = level("Wholesale", AT);
+        ObjectNode distributor = level("Distributor", AT);
+        ObjectNode customer = Fixtures.load("things/customer.json").put("id", UUID.randomUUID().toString())
+                .put("shopId", shop.toString()).put("at", AT).put("deviceId", device.toString());
+        ObjectNode changes = (ObjectNode) customer.get("changes");
+        assertEquals(2, changes.get("allowedPriceLevelIds").size(), "the contract's example");
+        changes.putArray("allowedPriceLevelIds").add(id(wholesale)).add(id(distributor).toUpperCase());
+        assertEquals(OK, pushAs(owner, wholesale, distributor));
+        assertEquals(OK, pushAs(salesperson, customer));
+        for (String token : List.of(owner, salesperson)) {
+            assertEquals(List.of(id(wholesale), id(distributor)),
+                    texts(byId(pull(token, shop, 0, 500), customer).at("/data/allowedPriceLevelIds")));
+        }
+        assertEquals(OK, push(change(customer, AT + 1, c -> c.putArray("allowedPriceLevelIds").add(id(distributor)))));
+        assertEquals(List.of(id(distributor)),
+                texts(byId(pull(owner, shop, 0, 500), customer).at("/data/allowedPriceLevelIds")),
+                "the whole array is one value");
+        // No cross-check with the level a sale starts at.
+        assertEquals(OK, push(change(customer, AT + 2, c -> c.put("priceLevelId", id(wholesale)))));
+        assertEquals(OK, push(change(customer, AT + 3, c -> c.putNull("allowedPriceLevelIds"))));
+        assertTrue(byId(pull(owner, shop, 0, 500), customer).at("/data/allowedPriceLevelIds").isNull());
+    }
+
+    @Test
+    void aCustomerWithoutTheListIsStoredWithoutIt() {
+        ObjectNode customer = thing("customer", AT, c -> c.remove("allowedPriceLevelIds"));
+        assertEquals(OK, push(customer));
+        assertEquals(OK, push(change(customer, AT + 1, c -> c.put("phone", "0200000000"))));
+        assertFalse(byId(pull(owner, shop, 0, 500), customer).get("data").has("allowedPriceLevelIds"));
+    }
+
+    @Test
+    void aListedLevelIsOneOfTheShopsAndListedOnce() {
+        ObjectNode level = level("Wholesale", AT);
+        ObjectNode customer = thing("customer", AT, c -> { });
+        assertEquals(OK, push(level, customer));
+        UUID other = UUID.randomUUID();
+        ObjectNode theirs = level("Wholesale", AT).put("shopId", other.toString());
+        assertEquals(OK, reasons(push(TestTokens.owner(other), other, List.of(), List.of(theirs))));
+
+        List<Consumer<ArrayNode>> bad = List.of(
+                a -> a.add(UUID.randomUUID().toString()),
+                a -> a.add(id(theirs)),
+                a -> a.add(id(level)).add(id(theirs)),
+                a -> a.add(id(level)).add(id(level)),
+                a -> a.add(id(level)).add(id(level).toUpperCase()),
+                a -> a.add("wholesale"),
+                a -> a.add(1),
+                a -> a.addNull());
+        for (Consumer<ArrayNode> list : bad) {
+            ObjectNode edit = change(customer, AT + 1, c -> list.accept(c.putArray("allowedPriceLevelIds")));
+            assertEquals(INVALID, push(edit), edit.toString());
+        }
+        assertEquals(INVALID, push(change(customer, AT + 1, c -> c.put("allowedPriceLevelIds", id(level)))),
+                "not an array");
+        assertEquals(List.of(),
+                texts(byId(pull(owner, shop, 0, 500), customer).at("/data/allowedPriceLevelIds")), "nothing stored");
+
+        // A restore looks nothing up: the levels may arrive after the customer.
+        ObjectNode early = thing("customer", AT, c -> c.putArray("allowedPriceLevelIds").add(UUID.randomUUID().toString()));
+        ObjectNode batch = Fixtures.batch(shop, device, List.of(), List.of(early)).put("restore", true);
+        assertEquals(OK, reasons(send(owner, batch)));
+    }
+
+    @Test
+    void aListHoldsAtMost20IdsAndArchivedOnesToo() {
+        List<String> ids = new ArrayList<>();
+        for (int i = 0; i <= PriceLevels.MAX_ALLOWED_LEVELS; i++) {
+            ObjectNode archived = level("Old " + i, AT);
+            ((ObjectNode) archived.get("changes")).put("archivedAt", AT);
+            assertEquals(OK, push(archived));
+            ids.add(id(archived));
+        }
+        assertEquals(20, PriceLevels.MAX_ALLOWED_LEVELS);
+        assertEquals(INVALID, push(thing("customer", AT + 1, c -> ids.forEach(c.putArray("allowedPriceLevelIds")::add))),
+                "the 21st");
+        ids.remove(20);
+        assertEquals(OK, push(thing("customer", AT + 1, c -> ids.forEach(c.putArray("allowedPriceLevelIds")::add))),
+                "20, all archived");
+    }
+
+    @Test
+    void anArchivedStartingLevelNeverBlocksALaterEditButCannotBeChosen() {
+        ObjectNode level = level("Wholesale", AT);
+        ObjectNode customer = thing("customer", AT,
+                c -> c.put("priceLevelId", id(level)).putArray("allowedPriceLevelIds").add(id(level)));
+        ObjectNode onBaseLevel = thing("customer", AT, c -> c.put("priceLevelId", base));
+        assertEquals(OK, push(level, customer, onBaseLevel));
+        assertEquals(OK, push(change(level, AT + 10, c -> c.put("archivedAt", AT + 10))));
+
+        assertEquals(OK, push(change(customer, AT + 11, c -> c.put("phone", "0200000001"))));
+        assertEquals(OK, push(change(customer, AT + 12, c -> c.put("phone", "0200000002")
+                .put("priceLevelId", id(level)).putArray("allowedPriceLevelIds").add(id(level)))));
+        assertEquals("0200000002", byId(pull(owner, shop, 0, 500), customer).at("/data/phone").asText());
+
+        assertEquals(INVALID, push(change(onBaseLevel, AT + 11, c -> c.put("priceLevelId", id(level)))), "changed to it");
+
+        // Sent with a time older than the stored choice, it changes nothing, so the rest is kept.
+        assertEquals(OK, push(change(onBaseLevel, AT + 30, c -> c.put("priceLevelId", base))));
+        assertEquals(OK, push(change(onBaseLevel, AT + 20,
+                c -> c.put("priceLevelId", id(level)).put("phone", "0200000003"))));
+        JsonNode data = byId(pull(owner, shop, 0, 500), onBaseLevel).get("data");
+        assertEquals(base, data.get("priceLevelId").asText());
+        assertEquals("0200000003", data.get("phone").asText());
+    }
+
     // ---- sales
 
     @Test
