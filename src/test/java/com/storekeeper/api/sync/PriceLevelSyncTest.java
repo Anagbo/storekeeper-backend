@@ -410,6 +410,46 @@ class PriceLevelSyncTest {
     }
 
     @Test
+    void theLinesOfEverySaleKindMayBeAtDifferentLevels() {
+        ObjectNode wholesale = level("Wholesale", AT);
+        ObjectNode distributor = level("Distributor", AT);
+        assertEquals(OK, push(wholesale, distributor));
+        List<ObjectNode> sent = new ArrayList<>();
+        for (String startsAt : List.of(id(wholesale), base)) { // one line differs from the sale, then both
+            for (ObjectNode sale : everySaleKind(mixedSale(wholesale, distributor))) {
+                payload(sale).put("priceLevelId", startsAt);
+                assertEquals(OK, pushSale(sale), sale.toString());
+                sent.add(sale);
+            }
+        }
+        JsonNode events = pull(owner, shop, 0, 500).get("events");
+        assertEquals(sent.size(), events.size());
+        for (int i = 0; i < sent.size(); i++) {
+            assertEquals(sent.get(i).get("payload"), events.get(i).get("payload"), "stored as sent");
+        }
+    }
+
+    @Test
+    void oneLineAtALevelThatIsNotTheShopsRefusesTheSale() {
+        ObjectNode wholesale = level("Wholesale", AT);
+        ObjectNode distributor = level("Distributor", AT);
+        assertEquals(OK, push(wholesale, distributor));
+        UUID other = UUID.randomUUID();
+        ObjectNode theirs = level("Wholesale", AT).put("shopId", other.toString());
+        assertEquals(OK, reasons(push(TestTokens.owner(other), other, List.of(), List.of(theirs))));
+
+        for (String notOurs : List.of(UUID.randomUUID().toString(), id(theirs))) {
+            for (int line : List.of(0, 1)) {
+                for (ObjectNode sale : everySaleKind(mixedSale(wholesale, distributor))) {
+                    setLines(sale, lines -> ((ObjectNode) lines.get(line)).put("priceLevelId", notOurs));
+                    assertEquals(INVALID, pushSale(sale), sale.toString());
+                }
+            }
+        }
+        assertEquals(0, pull(owner, shop, 0, 500).get("events").size(), "nothing is stored");
+    }
+
+    @Test
     void aSaleFromAnOlderAppIsAcceptedAndStoredAsSent() {
         ObjectNode old = Fixtures.record("events/transaction.json", shop);
         assertFalse(old.toString().contains("priceLevelId") || old.toString().contains("priceSource"));
@@ -594,6 +634,34 @@ class PriceLevelSyncTest {
         payload(sale).put("priceLevelId", id(level));
         setLines(sale, lines -> lines.forEach(l -> ((ObjectNode) l).put("priceLevelId", id(level))));
         return sale;
+    }
+
+    /** The contract's mixed sale, its first line at {@code first} and its second at {@code second}. */
+    ObjectNode mixedSale(JsonNode first, JsonNode second) {
+        ObjectNode sale = Fixtures.record("events/transaction-price-level-mixed.json", shop);
+        payload(sale).put("priceLevelId", id(first));
+        setLines(sale, lines -> {
+            assertEquals(2, lines.size());
+            ((ObjectNode) lines.get(0)).put("priceLevelId", id(first));
+            ((ObjectNode) lines.get(1)).put("priceLevelId", id(second));
+        });
+        return sale;
+    }
+
+    /** The sale as a cash, MoMo, credit and instalment sale and an instalment add-on, each with its own id. */
+    static List<ObjectNode> everySaleKind(ObjectNode cash) {
+        ObjectNode momo = cash.deepCopy();
+        payload(momo).put("payment_method", "momo").put("cashReceivedPesewas", 0).put("momoReceivedPesewas", 2900);
+        ObjectNode credit = cash.deepCopy();
+        payload(credit).put("payment_method", "credit").put("cashReceivedPesewas", 0)
+                .put("signedAmountPesewas", 2900).put("customerId", UUID.randomUUID().toString());
+        ObjectNode instalment = credit.deepCopy();
+        payload(instalment).put("type", "installment_sale");
+        ObjectNode addOn = credit.deepCopy();
+        payload(addOn).put("type", "installment_addon");
+        List<ObjectNode> sales = List.of(cash.deepCopy(), momo, credit, instalment, addOn);
+        sales.forEach(s -> s.put("id", UUID.randomUUID().toString()));
+        return sales;
     }
 
     static ObjectNode payload(ObjectNode event) {
