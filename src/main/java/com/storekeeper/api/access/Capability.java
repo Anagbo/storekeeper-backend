@@ -53,7 +53,7 @@ public enum Capability {
     CHANGE_SALE_PRICE_LEVEL,
     /** See the figures of every shop of the account together. The app asks. */
     VIEW_ALL_SHOPS,
-    /** See what was changed or undone, and by whom. The app asks. */
+    /** See what was changed or undone, and by whom. Read by {@code GET /v1/shops/{shopId}/changes}; else the app asks. */
     VIEW_CHANGES,
     /** Add and remove a {@link Role#VIEWER}. */
     MANAGE_VIEWERS,

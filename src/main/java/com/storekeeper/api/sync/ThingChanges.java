@@ -35,6 +35,9 @@ final class ThingChanges {
     /** The item's own selling price in a product thing's data, as the app writes it. */
     static final String ITEM_PRICE = "defaultPricePesewas";
 
+    /** The one kind of change that shows a cost. */
+    static final String COST = "cost";
+
     private static final String PRODUCT = "product";
     private static final String ITEM = "item";
     private static final String CUSTOMER = "customer";
@@ -56,7 +59,7 @@ final class ThingChanges {
                 }
                 String name = text(after.fields(), "name");
                 value("price", t, name, money(before.fields().get(ITEM_PRICE)), money(after.fields().get(ITEM_PRICE)));
-                value("cost", t, name, cost(before.fields()), cost(after.fields()));
+                value(COST, t, name, cost(before.fields()), cost(after.fields()));
                 deletion(t, ITEM, name, before, after);
             }
             case CUSTOMER -> {
