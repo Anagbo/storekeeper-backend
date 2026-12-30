@@ -1,0 +1,11 @@
+{
+  "method": "GET",
+  "path": "/v1/viewers",
+  "bearer": "owner",
+  "request": null,
+  "status": 200,
+  "response": [
+    { "id": "2b7d4e90-6c13-4f58-8a2d-5e9b0c7f1a34", "name": "Efua Mensah", "phone": "+233271234567", "seesProfit": true, "addedAt": 1798617600000, "lastSeenAt": 1798642800000 },
+    { "id": "6a1c8f35-2e74-4b09-9d6e-0f8b3a5c7d12", "name": "Yaw Mensah", "phone": "+233551234567", "seesProfit": false, "addedAt": 1798621200000, "lastSeenAt": null }
+  ]
+}

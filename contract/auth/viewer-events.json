@@ -1,0 +1,12 @@
+{
+  "method": "GET",
+  "path": "/v1/viewer-events",
+  "bearer": "viewer",
+  "request": null,
+  "status": 200,
+  "response": [
+    { "id": "c3d81e57-9b42-4f6a-8e05-1a7c6d2f9b30", "viewerId": "2b7d4e90-6c13-4f58-8a2d-5e9b0c7f1a34", "viewerName": "Efua Mensah", "kind": "phone_blocked", "byName": "Ama Mensah", "at": 1798642800000 },
+    { "id": "7e2f5a94-0d6b-4c81-b3a7-5f9e1c8d4a26", "viewerId": "2b7d4e90-6c13-4f58-8a2d-5e9b0c7f1a34", "viewerName": "Efua Mensah", "kind": "profit_off", "byName": "Ama Mensah", "at": 1798617600000 },
+    { "id": "f09b6c13-5a8e-4d27-91f4-8b3d7e0a2c65", "viewerId": "2b7d4e90-6c13-4f58-8a2d-5e9b0c7f1a34", "viewerName": "Efua Mensah", "kind": "added", "byName": "Ama Mensah", "at": 1798617600000 }
+  ]
+}

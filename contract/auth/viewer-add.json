@@ -1,0 +1,15 @@
+{
+  "method": "POST",
+  "path": "/v1/viewers",
+  "bearer": "owner",
+  "request": {
+    "name": "Efua Mensah",
+    "phone": "+233271234567",
+    "tempPin": "739164",
+    "seesProfit": true
+  },
+  "status": 201,
+  "response": {
+    "userId": "2b7d4e90-6c13-4f58-8a2d-5e9b0c7f1a34"
+  }
+}

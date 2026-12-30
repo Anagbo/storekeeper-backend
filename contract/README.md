@@ -10,7 +10,7 @@ wire format and the merge rules.
 - `batches/` – scenarios: a merge of two devices, a tombstone against an older update, cache fields that get stripped, a debt collection (payment and income pair), the owner's restore push after a server wipe (`restore-push.json`, see "Restore push"), and pull answers with `latestSeq` and `serverEpoch` (`pull-latest-seq.json`, see "Pull").
 - `capabilities.json` – capability names, the role table, limit names, plan reasons and which capability each record kind needs.
 - `shared-phone.json` – the seller PIN hashing parameters with test vectors (PIN, salt, hash) for the phone's own hashing, and where `soldBy` is allowed. `batches/shared-phone-sale.json` – a sale with `soldBy` accepted and one rejected with `invalid_soldBy`. See "Shared phone".
-- `auth/` – one file per sign-in endpoint (`method`, `path`, `bearer` (`null`, `owner`, `salesperson` or `viewer`), `request`, `status`, `response`; `null` means no body), and `auth/errors/` one per error the client must handle (wrong PIN, locked, rate limited, revoked device, reused refresh token, unregistered shop, a user id that is taken, a staff phone that is in use, a new PIN that is the same as the current or temp one, `not_in_plan` and `limit_reached` (see "Capabilities and plans"), `not_shared` for a seller PIN change from a phone that is not shared and `pin_version_conflict` for one started from an older `pinVersion` (see "Shared phone"), `device_in_other_shops` for removing a phone someone outside the owner's shops also uses (see "Removing a phone"), `removed_from_shop` and `moved_shop` (see "Why access was lost"), `owner_only` for a restore push by a salesperson (see "Restore push"), `too_many_phones` for a 703rd phone of a shop (see "Receipt identity"), `view_only` for any change by a viewer and `app_update_required` for a viewer's sign-in from an app that does not know the role (see "Owner (view only)"), `unauthorized` for a missing or invalid token, `forbidden` for a salesperson on an owner endpoint or a shop not in the token). Every error body is `{"error": "<code>"}`, except the three access reasons (`device_revoked`, `removed_from_shop`, `moved_shop`), which also carry `message` (plain English the phone may show) and, for `moved_shop`, `toShopId` and `toShopName`, and `pin_change_required` from `login`, which also carries `role` (decision 32). `AuthContractTest` calls each endpoint with the request (ids, phones, PINs and tokens swapped for live ones) and checks the answer has exactly the fixture's status, field names and JSON types; values may differ, except an error's code, which must match. The tables are in `docs/auth.md`.
+- `auth/` – one file per sign-in endpoint (`method`, `path`, `bearer` (`null`, `owner`, `salesperson` or `viewer`), `request`, `status`, `response`; `null` means no body), and `auth/errors/` one per error the client must handle (wrong PIN, locked, rate limited, revoked device, reused refresh token, unregistered shop, a user id that is taken, a staff phone that is in use, a new PIN that is the same as the current or temp one, `not_in_plan` and `limit_reached` (see "Capabilities and plans"), `not_shared` for a seller PIN change from a phone that is not shared and `pin_version_conflict` for one started from an older `pinVersion` (see "Shared phone"), `device_in_other_shops` for removing a phone someone outside the owner's shops also uses (see "Removing a phone"), `removed_from_shop` and `moved_shop` (see "Why access was lost"), `owner_only` for a restore push by a salesperson (see "Restore push"), `too_many_phones` for a 703rd phone of a shop (see "Receipt identity"), `view_only` for any change by a viewer and `app_update_required` for a viewer's sign-in from an app that does not know the role (see "Owner (view only)"), `unauthorized` for a missing or invalid token, `forbidden` for a salesperson on an owner endpoint or a shop not in the token). Every error body is `{"error": "<code>"}`, except the three access reasons (`device_revoked`, `removed_from_shop`, `moved_shop`), which also carry `message` (plain English the phone may show) and, for `moved_shop`, `toShopId` and `toShopName`, and for a viewer who did it and when (`removed_from_shop_viewer`, `device_revoked_viewer`), and `pin_change_required` from `login`, which also carries `role` (decision 32). `AuthContractTest` (for the calls about viewers `ViewerContractTest`) calls each endpoint with the request (ids, phones, PINs and tokens swapped for live ones) and checks the answer has exactly the fixture's status, field names and JSON types; values may differ, except an error's code, which must match. The tables are in `docs/auth.md`.
 
 Payload fields follow what the app stores. The server stores payloads as JSON and only checks
 times, money, `items_json`, `receipt_no`, `invoice_no` and the shop's `address`, `phone`, `appPalette` and `exportLook`, and the price level fields (see "Price levels"). Ids are fixed, so tests replace them (and `shopId`) with fresh
@@ -66,7 +66,7 @@ ones before pushing.
 30. **Invoice number.** A credit sale can carry an optional `invoice_no`, taken by the phone when the sale is saved. The server only stores it. See "Invoice number" below.
 
 ## Decisions (owner, 26 Dec 2026)
-31. **A new recovery code after a support reset.** An owner who lost the PIN and the recovery code gets a temp PIN from support: `login` answers `403 pin_change_required`, as for a salesperson's temp PIN. When that owner then sends `change-pin` and has no recovery code left, the reply carries `recoveryCode`, the same field and shape (`XXXX-XXXX-XXXX`) as in the `register-shop` and `recover-owner-pin` replies, and `needsRecoveryCode` is `false`. The app shows it once, as it does there. In every other `change-pin` reply `recoveryCode` is absent (not null): an owner who still has a code, an ordinary PIN change, and always a salesperson. A temp PIN from support works for 24 hours; after that it is `401 invalid_credentials`, like any wrong PIN.
+31. **A new recovery code after a support reset.** An owner who lost the PIN and the recovery code gets a temp PIN from support: `login` answers `403 pin_change_required`, as for a salesperson's temp PIN. When that owner then sends `change-pin` and has no recovery code left, the reply carries `recoveryCode`, the same field and shape (`XXXX-XXXX-XXXX`) as in the `register-shop` and `recover-owner-pin` replies, and `needsRecoveryCode` is `false`. The app shows it once, as it does there. In every other `change-pin` reply `recoveryCode` is absent (not null): an owner who still has a code, an ordinary PIN change, and always a salesperson. (A viewer gets one with every temp PIN they replace, decision 40.) A temp PIN from support works for 24 hours; after that it is `401 invalid_credentials`, like any wrong PIN.
 32. **The role in `pin_change_required`.** When `login` is sent a correct temp PIN the answer is `403 {"error": "pin_change_required", "role": "owner"}` (or `"salesperson"`), the same values as `role` in the session reply, so the app can word "Choose your own PIN" for the right person. Nothing else is in the body. The role is never sent before the PIN is correct: a wrong PIN, an expired temp PIN, a locked account and an unknown number stay `401 {"error": "invalid_credentials"}`. `new-recovery-code` answers `pin_change_required` without a role.
 
 ## Decisions (owner, 27 Dec 2026)
@@ -74,38 +74,97 @@ ones before pushing.
 
 ## Decisions (owner, 30 Dec 2026)
 34. **Owner (view only).** A third role, `viewer`: sees all the shops they have a row for as the owner sees them, and changes nothing. The server refuses every change. See "Owner (view only)" below.
-35. **An app says which roles it knows.** `login` and `change-pin` take an optional `knownRoles`. Only a viewer is refused without it (`app_update_required`). See "Owner (view only)" below.
+35. **An app says which roles it knows.** `login`, `change-pin` and `recover-owner-pin` take an optional `knownRoles`. Only a viewer is refused without it (`app_update_required`). See "Owner (view only)" below.
 36. **Names for the ids on records.** `GET /v1/shops/{shopId}/people`, for the owner and viewers of the shop. See "Owner (view only)" below.
+37. **The owner adds and removes viewers.** At most 5, each for all the owner's shops, also later ones. See "The owner's calls" below.
+38. **The owner decides whether a viewer sees costs and profit.** The server leaves the costs out of pull. See "The switch" below.
+39. **Nothing is done to a viewer in silence.** Everything the owner does with them is kept and they can read it, and when they are out they hear who did it and when. See "What was done is kept" below.
+40. **A viewer has their own recovery code,** which the owner of the account never sees. See "A viewer's recovery code" below.
 
 ## Owner (view only)
-The role `viewer` is for the real owner of a business whose shops someone else runs in the app. In the app it is called "Owner (view only)". For owners and salespersons nothing changes. No endpoint makes, removes or resets a viewer yet; that is a later change, and until then there are none.
+The role `viewer` is for the real owner of a business whose shops someone else runs in the app. In the app it is called "Owner (view only)". For owners and salespersons nothing changes. The owner of the account adds and removes viewers (see "The owner's calls" below).
 
 **What they get.** `role` is `viewer` in the access token, the session reply, `shops[].role`, `pin_change_required` and the `users` of `GET /v1/devices`. A viewer may have more than one shop. Sessions last as long as an owner's (30 days idle, 180 days in all). Their plan is the plan of the shops' owner. Fixture: `auth/login-viewer.json`.
 
 | | A viewer |
 |---|---|
-| rights (role AND plan) | `view_today`, `view_today_spent`, `view_owed`, `view_items`, `view_suppliers`, `view_reports`, `view_profit`, `view_all_shops`, `view_changes`. On `free`, without `view_reports`, `view_profit` and `view_changes` |
-| pull | what the owner gets (costs, expenses, supplier payments, suppliers), for each of their shops, without the Paystack payout number and network. The plan does not change it. Another shop is `403 forbidden` |
+| rights (role AND plan) | `view_today`, `view_today_spent`, `view_owed`, `view_items`, `view_suppliers`, `view_reports`, `view_profit`, `view_all_shops`, `view_changes`. On `free`, without `view_reports`, `view_profit` and `view_changes`. Without `view_profit` when the owner's switch is off |
+| pull | what the owner gets (costs, expenses, supplier payments, suppliers), for each of their shops, without the Paystack payout number and network, and without costs when the owner's switch is off (see "The switch"). The plan does not change it. Another shop is `403 forbidden` |
 | push, and every other change | `403 view_only`, nothing stored |
 | `GET /v1/shops/{shopId}/people` | yes |
 | the owner's lists (`GET .../staff`, `GET /v1/devices`, the owner's seller list) | `403 forbidden` |
 | `GET /v1/device/sellers` | `403 view_only`: it holds the seller PIN hashes, and nobody sells on a viewer's phone |
 | `phoneLetter` | `null`, see "Invoice number" |
-| recovery code | none: `needsRecoveryCode` is absent, `recover-owner-pin` is `401 invalid_credentials`, `new-recovery-code` is `403 forbidden` |
+| the owner's calls about viewers (`/v1/viewers…`) | `GET` is `403 forbidden`, the others are `403 view_only` |
+| `GET /v1/viewer-events` | their own events |
+| recovery code | their own, as an owner has one (see "A viewer's recovery code") |
 
-**`view_only`** (`auth/errors/view_only.json`): any request with a viewer's token that is not a read (`GET`, `HEAD`, `OPTIONS`) is `403 {"error": "view_only"}`, whatever the endpoint and before the body is looked at, so a push is refused whole and not record by record. The client does not retry it, does not sign out, and never queues a record for a viewer. `new-recovery-code` is the one exception and answers `403 forbidden`. Sign-in, refresh and sign-out work as for everyone, because they carry no bearer token: an app must not send a viewer's access token on them.
+**`view_only`** (`auth/errors/view_only.json`): any request with a viewer's token that is not a read (`GET`, `HEAD`, `OPTIONS`) is `403 {"error": "view_only"}`, whatever the endpoint and before the body is looked at, so a push is refused whole and not record by record. The client does not retry it, does not sign out, and never queues a record for a viewer. Six calls about their own account are open to them: `login`, `change-pin`, `refresh`, `logout`, `recover-owner-pin` and `new-recovery-code`. `register-shop` is not. Only `new-recovery-code` needs the access token; send none on the other five. A live one does no harm there, but an expired one is `401 unauthorized` before the call is looked at, for every role, also on `refresh` (the refresh token is not used up by it).
 
-**`knownRoles`** on `login` and `change-pin`: an optional array of the role names the app has screens for, such as `["owner", "salesperson", "viewer"]`. Send it always. It is read only for a viewer: when it does not hold `viewer` (absent, null, empty or other names), the answer is `403 {"error": "app_update_required"}` (`auth/errors/app_update_required.json`), so an older app never opens another person's screens for them.
-- Only after the PIN was right, and before `pin_change_required`. A wrong PIN is `401 invalid_credentials` with or without the field.
-- Nothing is kept: no session, no phone, no changed PIN, and it is not counted as a wrong try.
+**`knownRoles`** on `login`, `change-pin` and `recover-owner-pin`: an optional array of the role names the app has screens for, such as `["owner", "salesperson", "viewer"]`. Send it always. It is read only for a viewer: when it does not hold `viewer` (absent, null, empty or other names), the answer is `403 {"error": "app_update_required"}` (`auth/errors/app_update_required.json`), so an older app never opens another person's screens for them.
+- Only after the PIN or the recovery code was right, and before `pin_change_required`. A wrong one is `401 invalid_credentials` with or without the field.
+- Nothing is kept: no session, no phone, no changed PIN, no used-up recovery code, and it is not counted as a wrong try.
 - Names the server does not know are ignored. Owners and salespersons are never refused for it, so older apps keep working. `refresh` does not take it.
 
 **`GET /v1/shops/{shopId}/people`** (`auth/people.json`): `[{ id, name, role, removed }]`, the owner first, for the owner and the viewers of the shop; a salesperson, or another shop, is `403 forbidden`. It has a name for every `actorId` and `soldBy` a record of the shop can hold: the owner, the salespersons and the sellers, also removed ones. `removed` is `true` for someone who is not in this shop now, which includes a person moved to another shop. No phone number, date or PIN state. Viewers are not in it: no record names them. Never refused by a plan.
 - Not in it, so show such an id without a name: an id with no account on this server (after a server wipe, a restore push brings back the records of people who were not added again), a person of another owner's shop named by a restored record, and a person removed before the server recorded removals (migration V8) of whom no record is stored.
 
-**Asked by the app only:** `view_all_shops`, `view_changes`, `manage_viewers` and `upload_stock`. The server never refuses anything for want of them. For `upload_stock` it cannot: a record from an uploaded stock list looks like any other `product` or `stockEvent`, so the app alone decides who may upload, and the server checks only what such a record always needs (`edit_items`, `count_stock`, `set_costs`).
+### The owner's calls
+For the owner of the account, with their access token. `{viewerId}` is the `userId` that adding gave, the `id` in the list.
 
-**Order of going live.** (1) The server with this change and its migration. (2) Wait until no instance of the old revision runs. (3) The app that knows the role and sends `knownRoles`. (4) Only then the first viewer. The old revision runs on the new database as long as no viewer exists; it does not know the role, so once there is one, do not go back to it.
+| Call | Body | Answer | Fixture |
+|---|---|---|---|
+| `POST /v1/viewers` | `{name, phone, tempPin, seesProfit}` | `201 {"userId"}` | `auth/viewer-add.json` |
+| `GET /v1/viewers` | – | `200 [{id, name, phone, seesProfit, addedAt, lastSeenAt}]`, the viewers there are now, by name | `auth/viewers.json` |
+| `POST /v1/viewers/{viewerId}/sees-profit` | `{seesProfit}` | `204` | `auth/viewer-sees-profit.json` |
+| `POST /v1/viewers/{viewerId}/reset-pin` | `{tempPin}` | `204`; ends their sign-ins | `auth/viewer-reset-pin.json` |
+| `POST /v1/viewers/{viewerId}/remove` | none | `204`; ends their sign-ins and their access to every shop at once | `auth/viewer-remove.json` |
+
+- **Adding** makes them a viewer of every shop the owner has. A shop added later is theirs too, at their next refresh. They sign in with the temp PIN and choose their own, as a salesperson does. `seesProfit` left out is `true`.
+- **At most 5** at a time, on every plan: the sixth is `403 limit_reached`. Removed ones do not count, and viewers never count as salespersons. Adding is also limited to 30 tries an hour per owner (`429 too_many_attempts`).
+- **Adding again**: the phone number of a viewer this owner removed brings the same account back, with the name, temp PIN and switch of this call. Any other number that has an account is `409 phone_in_use`, whoever's it is.
+- **`lastSeenAt`** is their latest sign-in or refresh, so it can be about 15 minutes behind; `null` when they never signed in since they were added.
+- **Refusals:** a salesperson `403 forbidden`; a viewer `403 forbidden` on the list and `403 view_only` on the rest; an id that is not a viewer of this owner now, another owner's viewer included, `404 not_found`; a wrong field `400 invalid_<field>` (`invalid_viewerId` for an id that is no UUID).
+- **Plan:** all of it needs `manage_viewers`, else `403 not_in_plan`; only removing is allowed on every plan. When an account falls to `free` its viewers stay: they can still sign in and look (with the rights above), and the owner can still remove them. `GET /v1/viewers` is refused then; the ids are in `GET /v1/viewer-events`.
+- Removing does not block their phones. To block one, use `/v1/devices/{id}/revoke` or `/remove` while they are still a viewer.
+
+### The switch (`seesProfit`)
+With it off:
+- `capabilities` has no `view_profit`, from their next refresh or sign-in (`auth/refresh-viewer-no-profit.json`). `planCapabilities` does not change: that is the owner's plan.
+- pull leaves out every cost a salesperson does not get either, from `data`, `payload` and `fieldClock`, in any spelling: the item cost, the cost at sale and the unit cost of a stock arrival. It counts from the next pull, also with an access token from before the switch.
+- everything else still comes: sales with their prices, expenses, supplier payments and suppliers. An expense for stock therefore still shows what was paid in all.
+
+**What the app must do when it changes.** Compare `view_profit` in each session reply with the one before:
+- **gone:** delete every cost stored on the phone, or delete the shops' records and load them anew. The server cannot take back what the phone already has.
+- **back:** load every shop anew, from `since=0`. A record that was pulled without its cost is not sent again by itself: the cursor is past it.
+- **both, unseen:** off and on again between two refreshes leaves `view_profit` as it was, but records pulled in between have no cost. So read `GET /v1/viewer-events` too, and load anew when it has a `profit_off` or `profit_on` that the phone has not seen.
+
+### What was done is kept: `GET /v1/viewer-events`
+`auth/viewer-events.json`: `[{ id, viewerId, viewerName, kind, byName, at }]`, newest first, the last 200. A viewer gets their own; an owner gets those of all their viewers, removed ones included; a salesperson gets `403 forbidden`. On every plan. No call changes or deletes one.
+
+| `kind` | The owner … |
+|---|---|
+| `added`, `added_again` | added them, or added them back after removing them. The switch is on unless a `profit_off` with the same `at` stands next to it |
+| `profit_on`, `profit_off` | changed the switch. Setting it to what it is already writes nothing |
+| `pin_reset` | gave them a new temp PIN |
+| `phone_blocked` | blocked a phone they are signed in on (`/v1/devices/{id}/revoke`). Also written when the phone itself was not blocked, because someone of another owner uses it too, and only their sign-in there ended |
+| `phone_removed` | removed such a phone for good (`/v1/devices/{id}/remove`) |
+| `removed` | removed them |
+
+`viewerName` and `byName` are the names at that time. Show an unknown `kind` as "changed", never fail on it.
+
+**Told when they are out.** For a viewer `removed_from_shop` also has `removedByName` and `removedAt` (`auth/errors/removed_from_shop_viewer.json`), and `device_revoked` also has `byName` and `at` (`auth/errors/device_revoked_viewer.json`): on sync, on refresh, on `GET /v1/viewer-events`, and at sign-in after the right PIN or recovery code. A wrong PIN never tells anything. `device_revoked` comes without the two when the phone was blocked by another owner, or before the server kept who did it, so treat them as optional. For owners and salespersons both answers are what they were.
+
+### A viewer's recovery code
+Their own, as an owner has one, with the same fields and limits. The owner of the account never sees it and is not needed for it.
+- `change-pin` from a temp PIN always gives one, the first time and after every reset by the owner: `recoveryCode`, shown once (`auth/change-pin-viewer.json`). Until then the code they had before a reset still works.
+- `needsRecoveryCode` is in their session replies, `new-recovery-code` gives a new one for their PIN, and `recover-owner-pin` takes it (`auth/recover-viewer-pin.json`; send `knownRoles`). After a recovery all their other sign-ins have ended.
+- A removed viewer cannot use it: the right code is `403 removed_from_shop`. After being added again they get a new one, and the old one does not work.
+- Support does not reset a viewer's PIN: the owner does.
+
+**Asked by the app only:** `view_all_shops`, `view_changes` and `upload_stock`. The server never refuses anything for want of them. For `upload_stock` it cannot: a record from an uploaded stock list looks like any other `product` or `stockEvent`, so the app alone decides who may upload, and the server checks only what such a record always needs (`edit_items`, `count_stock`, `set_costs`).
+
+**Order of going live.** (1) The server with this change and its migration. (2) Wait until no instance of the old revision runs. (3) The app that knows the role and sends `knownRoles`. (4) Only then the first viewer. The old revision runs on the new database as long as no viewer exists; it does not know the role, so once there is one, do not go back to it. The same holds for the calls about viewers (migrations V28 and V29, which only add): the revision before them runs on the new database, but it does not know the switch (it would send costs to a viewer who may not see them), gives a shop added meanwhile no viewers and keeps no events.
 
 ## Price levels
 Every shop has exactly one base level, made by the server with the shop (and for every older shop). Its price is the item's own price (`defaultPricePesewas`), its `name` is `null` (the app shows its own word), and it is never renamed, archived or deleted. Its id is made from the shop's id, so a shop registered again after a wipe gets the same one; read it from the pull, never work it out. The server never computes a price: it stores what the app sends and checks the rules here. A record that breaks one is `invalid`, and the rest of the batch is stored.
@@ -220,7 +279,8 @@ All `403`. The server reads the database at every call, so the phone hears the r
 | `removed_from_shop` (`auth/errors/removed_from_shop.json`) | the owner removed the person, who belongs to no shop now | yes | yes | only after a correct PIN; a wrong PIN stays `401 invalid_credentials`, the same as an unknown number |
 | `moved_shop` (`auth/errors/moved_shop.json`) | the person now belongs to another shop of the same owner | yes, to the old shop, also with a later token that no longer lists it | no: `200` with the new shop | no: `200` with the new shop |
 
-- Order when several apply: `removed_from_shop`, then `device_revoked`, then `moved_shop`. A removal also blocks the person's own phones; the phone still hears `removed_from_shop`.
+- Order when several apply: `removed_from_shop`, then `device_revoked`, then `moved_shop`. Removing a salesperson also blocks their own phones; the phone still hears `removed_from_shop`. Removing a viewer blocks none.
+- **For a viewer** the first two also say who did it and when: `removedByName` and `removedAt`, `byName` and `at` (see "Owner (view only)"). For everyone else the bodies are exactly as above.
 - A refused push stores nothing from the batch.
 - A shop that was never the person's stays `403 forbidden`. A refresh token that is only expired, signed out or reused stays `401 invalid_refresh`.
 - What the phone does: `removed_from_shop` and `device_revoked` sign out and show the message; `moved_shop` refreshes (or signs in again) and switches to `toShopId`.
@@ -389,4 +449,4 @@ The owner-only names below are compared without case, underscores or dashes, in 
 
 A `salesperson` pull hides owner-only data (the list lives in `OwnerOnly.java`): product `cost_price_pesewas` (and `costPricePesewas`); `cost_at_sale_pesewas` in every line of a transaction's `items_json` (the string is parsed, the key removed, and re-serialised; lines without it come back unchanged); stockEvent `unitCostPesewas`; shop `paystackPayoutNumber` and `paystackPayoutNetwork`. Not delivered at all, but the cursor still moves past them: `attentionAck` events, transactions whose `payload.type` is `expense` (money spent, stock on credit) or `supplier_payment`, and `supplier` things (decision 19). A page may therefore come back with no records and a higher `cursor`; keep pulling while `hasMore` is true as usual. The owner's pull, and the owner's restore push, are unchanged. The shop's `momoReceivingNumber` and `momoReceivingNetwork` stay visible. So a salesperson's own sale lines come back without cost; the owner's device estimates profit for such lines from the product's cost.
 
-A `viewer` pull is the owner's pull with one difference: shop `paystackPayoutNumber` and `paystackPayoutNetwork` are left out of `data` and `fieldClock`, in any spelling (decision 34). Costs, `attentionAck`, expenses, supplier payments and suppliers are in it.
+A `viewer` pull is the owner's pull with one difference: shop `paystackPayoutNumber` and `paystackPayoutNetwork` are left out of `data` and `fieldClock`, in any spelling (decision 34). Costs, `attentionAck`, expenses, supplier payments and suppliers are in it. While the owner's switch for that viewer is off, the cost fields left out for a salesperson are left out for them too (see "The switch").

@@ -1,0 +1,10 @@
+{
+  "method": "POST",
+  "path": "/v1/viewers/{viewerId}/reset-pin",
+  "bearer": "owner",
+  "request": {
+    "tempPin": "305718"
+  },
+  "status": 204,
+  "response": null
+}

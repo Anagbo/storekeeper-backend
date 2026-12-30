@@ -9,7 +9,14 @@ errors are `{"error": "<code>"}`; times are epoch milliseconds.
 - **Access token** (JWT, 15 minutes): claims `userId`, `role` (`owner`, `salesperson` or `viewer`), `shopIds`, `deviceId`.
 - **Viewer** ("Owner (view only)" in the app): sees the owner's shops and changes nothing. Any request
   with their token that is not a read is `403 view_only` (`ViewOnly`, one filter for every endpoint;
-  push checks again). Rules in `contract/README.md`, "Owner (view only)". Nothing makes a viewer yet.
+  push checks again), except the sign-in calls about their own account. The owner adds and removes
+  them (`Viewers`, at most 5), decides whether they see costs and profit, and everything done with
+  them is kept in `viewer_event`. Rules in `contract/README.md`, "Owner (view only)".
+  Their access is their `membership` rows, one for every shop of the owner; whose viewer they are and
+  the switch are in `viewer_link`, a row per adding, ended and never deleted by a removal.
+  Whatever changes a viewer, and adding a shop, locks the owner's `app_user` row, then the viewer's,
+  then the `device` row; keep that order. `viewer_event.by_id` and `device.revoked_by` have no
+  foreign key to `app_user` for the same reason.
 - **Refresh token**: opaque, random (256 bits), stored as a SHA-256 hash, rotated on every use.
   Owner and viewer: 30 days idle, 180 days absolute. Salesperson: 14 days idle, 90 days absolute.
   Reusing a rotated token revokes every token of that sign-in (its family), with one exception
@@ -40,8 +47,8 @@ errors are `{"error": "<code>"}`; times are epoch milliseconds.
 | `POST /auth/register-shop` | anyone | creates user, shop, owner membership, device; returns tokens and the recovery code (`409 registration_failed` if the phone or shop exists) |
 | `POST /auth/login` | anyone | `403 pin_change_required` when the PIN is a temp PIN |
 | `POST /auth/change-pin` | anyone with the PIN | `{phone, pin, newPin, deviceId, deviceName}`; ends the user's other sessions |
-| `POST /auth/recover-owner-pin` | owner with the code | `{phone, recoveryCode, newPin, deviceId, deviceName}`; returns tokens and a new code; works while the PIN is locked |
-| `POST /auth/new-recovery-code` | signed-in owner (bearer) | `{pin}`, same lockout and rate limits as login; returns `{recoveryCode}` once and invalidates the old code |
+| `POST /auth/recover-owner-pin` | owner or viewer with their own code | `{phone, recoveryCode, newPin, deviceId, deviceName, knownRoles}`; returns tokens and a new code; works while the PIN is locked |
+| `POST /auth/new-recovery-code` | signed-in owner or viewer (bearer) | `{pin}`, same lockout and rate limits as login; returns `{recoveryCode}` once and invalidates the old code |
 | `POST /auth/refresh`, `POST /auth/logout` | refresh token | `{refreshToken, deviceId}` (`deviceId` for the grace window); logout ends that sign-in |
 | `POST /shops` | owner | adds a shop; returns an access token that already covers it |
 | `POST /shops/{shopId}/staff` | owner | `{name, phone, tempPin}` creates a salesperson, or adds again one this owner removed |
@@ -50,6 +57,12 @@ errors are `{"error": "<code>"}`; times are epoch milliseconds.
 | `GET /shops/{shopId}/people` | owner or viewer of the shop | a name for every person a record of the shop can name, removed ones too: `{id, name, role, removed}` |
 | `POST /shops/{shopId}/staff/{userId}/remove` | owner | no body; ends the salesperson's access at once, keeps their records |
 | `POST /shops/{shopId}/staff/{userId}/move` | owner | `{toShopId}`, another shop of the same owner |
+| `POST /viewers` | owner, `manage_viewers` | `{name, phone, tempPin, seesProfit}` adds a viewer of all the owner's shops, or adds again one this owner removed; `201 {userId}` |
+| `GET /viewers` | owner, `manage_viewers` | the viewers there are now: `{id, name, phone, seesProfit, addedAt, lastSeenAt}` |
+| `POST /viewers/{id}/sees-profit` | owner, `manage_viewers` | `{seesProfit}`; pull reads it at every call |
+| `POST /viewers/{id}/reset-pin` | owner, `manage_viewers` | `{tempPin}`; ends the viewer's sessions |
+| `POST /viewers/{id}/remove` | owner, any plan | no body; ends the viewer's access and sessions at once |
+| `GET /viewer-events` | viewer: their own; owner: those of their viewers; any plan | `{id, viewerId, viewerName, kind, byName, at}`, newest first, the last 200 |
 | `GET /devices` | owner | devices with a user of the owner's shops: `{id, name, registeredAt, lastSeenAt, revokedAt, signedInUserId, users: [{userId, userName, role, lastLoginAt}]}` |
 | `POST /devices/{id}/revoke` | owner | ends the sessions of the owner's shops' users on it; returns `{endedSessionsFor: [userIds], deviceBlocked}`; `deviceBlocked` is `false` while a user of another shop is linked; `404` if no user of the owner's shops is on it |
 | `POST /devices/{id}/remove` | owner, any plan | no body, `204`; revoke plus: blocked for good (`owner_removed`), off `GET /devices`, not shared, sellers flagged; idempotent; `409 device_in_other_shops` when someone outside the owner's shops is on it |
@@ -85,17 +98,17 @@ Codes the client must handle:
 | `invalid_credentials` | 401 | unknown phone, wrong PIN or recovery code, **locked** user, disabled user, or a user with no shop whom no owner removed. Locked and wrong PIN are the same answer on purpose |
 | `invalid_refresh` | 401 | refresh token unknown, expired, revoked, **reused** after rotation (the whole sign-in ends), or user disabled, when none of the access reasons below applies. The client signs in again with the PIN |
 | `pin_change_required` | 403 | the PIN is a temp PIN: call `change-pin`. From login the body adds `role` (`owner`, `salesperson` or `viewer`, as in the Session) and nothing else; only after a correct PIN, so a wrong or expired PIN and a locked user stay `invalid_credentials` with no role. From new-recovery-code there is no `role` |
-| `app_update_required` | 403 | login, change-pin: the person is a viewer and `knownRoles` does not hold `viewer`. Only after a correct PIN, and before `pin_change_required`. Nothing changed: no session, no wrong try counted. Tell the person to update the app |
-| `view_only` | 403 | a viewer's token on anything but a read, whatever the endpoint; also on `GET /v1/device/sellers`. Nothing changed; do not retry and do not sign out |
-| `device_revoked` | 403 | this `deviceId` was removed or blocked by an owner; nobody can sign in on it. Also from refresh and sync. Body adds `message` |
-| `removed_from_shop` | 403 | an owner removed the person, who belongs to no shop now. From sync and refresh; from login and change-pin only after a correct PIN. Body adds `message` |
+| `app_update_required` | 403 | login, change-pin, recover-owner-pin: the person is a viewer and `knownRoles` does not hold `viewer`. Only after a correct PIN or recovery code, and before `pin_change_required`. Nothing changed: no session, no wrong try counted, the code not used up. Tell the person to update the app |
+| `view_only` | 403 | a viewer's token on anything but a read, whatever the endpoint (open are login, change-pin, refresh, logout, recover-owner-pin and new-recovery-code); also on `GET /v1/device/sellers`. Nothing changed; do not retry and do not sign out |
+| `device_revoked` | 403 | this `deviceId` was removed or blocked by an owner; nobody can sign in on it. Also from refresh and sync. Body adds `message`; for a viewer, when their own owner did it, also `byName` and `at` |
+| `removed_from_shop` | 403 | an owner removed the person, who belongs to no shop now. From sync and refresh; at sign-in only after a correct PIN (a viewer's recovery code too). Body adds `message`; for a viewer also `removedByName` and `removedAt` |
 | `moved_shop` | 403 | sync to the old shop of a person now in another shop of the same owner. Body adds `message`, `toShopId`, `toShopName`. Refresh and sign-in succeed with the new shop |
 | `unauthorized` | 401 | bearer endpoint called without a token, or with an expired, tampered, wrong-issuer or incomplete one (a claim missing, an unknown role). Sends `WWW-Authenticate: Bearer`. The client refreshes, then signs in again |
 | `forbidden` | 403 | the token is valid but its role or shops do not allow the call: a salesperson token on an owner endpoint, or a `shopId` (path, query or push body) not in the token. Sync sends the access reasons above instead when one applies (`contract/README.md`, "Why access was lost") |
 | `owner_only` | 403 | the token says owner but the database no longer does. Treat it like `forbidden` |
-| `not_found` | 404 | reset-pin, staff remove and move: the user is not a salesperson of that shop; revoke: no user of the owner's shops is on that device; shared phone: no salesperson of the shop on that phone, or the person is not on its seller list |
-| `not_in_plan` | 403 | shop add: the owner's plan lacks `manage_shops` (`manage_staff` is never removed by a plan, so staff add and the shared-phone owner endpoints never give it) |
-| `limit_reached` | 403 | staff add (new or again): `max_salespersons` reached; shop add: `max_shops` reached |
+| `not_found` | 404 | reset-pin, staff remove and move: the user is not a salesperson of that shop; revoke: no user of the owner's shops is on that device; shared phone: no salesperson of the shop on that phone, or the person is not on its seller list; viewer switch, reset-pin and remove: not a viewer of this owner now |
+| `not_in_plan` | 403 | shop add: the owner's plan lacks `manage_shops` (`manage_staff` is never removed by a plan, so staff add and the shared-phone owner endpoints never give it); viewer add, list, switch and reset-pin: it lacks `manage_viewers` |
+| `limit_reached` | 403 | staff add (new or again): `max_salespersons` reached; shop add: `max_shops` reached; viewer add (new or again): the owner has 5, on any plan |
 | `not_shared` | 403 | a seller PIN change from a phone that is not switched to shared |
 | `device_in_other_shops` | 409 | remove a phone: someone outside the owner's shops also signed in on it; nothing changed (revoke still works) |
 | `seller_pin_not_set` | 409 | a seller PIN change from the phone before the owner set a first PIN |
@@ -104,8 +117,8 @@ Codes the client must handle:
 | `registration_failed` | 409 | register-shop: the phone or the `shopId` already exists, or the phone is not on the server's pilot owner list (`PILOT_OWNER_PHONES`); the same answer for all of them |
 | `user_id_taken` | 409 | register-shop: a user already has that `userId` |
 | `shop_exists` | 409 | `POST /shops`: the `shopId` already exists |
-| `phone_in_use` | 409 | staff create: the phone already belongs to a user, owner or salesperson (an account is never both), other than a salesperson this owner removed |
-| `too_many_attempts` | 429 | rate limit (per IP or per phone); counted before the fields are checked, so an invalid request counts too. Staff create: more than 30 calls for one shop within an hour |
+| `phone_in_use` | 409 | staff create: the phone already belongs to a user, owner or salesperson (an account is never both), other than a salesperson this owner removed; viewer add the same, other than a viewer this owner removed |
+| `too_many_attempts` | 429 | rate limit (per IP or per phone); counted before the fields are checked, so an invalid request counts too. Staff create: more than 30 calls for one shop within an hour; viewer add: the same for one owner |
 | `pin_too_weak` | 400 | a PIN being chosen (register-shop `pin`, change-pin and recover-owner-pin `newPin`) is easy to guess: one digit repeated, an up or down run, a repeated pair or triple, or on the short common list (`WeakPins`). A temp PIN is not checked; existing PINs keep working |
 | `busy` | 503 | the server is already hashing its limit of PINs (`AUTH_HASH_CONCURRENCY`, 2 per instance) and none came free within 2 s; header `Retry-After: 2`; nothing changed, try again (register, login, change-pin, recover, new-recovery-code, staff create, staff PIN reset) |
 
@@ -118,7 +131,8 @@ Codes the client must handle:
 |---|---|
 | sync push and pull | `removed_from_shop` (no shop now and an owner removed them), `device_revoked` (phone blocked), `moved_shop` (now a salesperson in another shop of the same owner), else `forbidden` |
 | refresh with a stored token that cannot be used | `removed_from_shop`, `device_revoked`, else `invalid_refresh` |
-| login, change-pin, recover-owner-pin | `device_revoked` for a blocked `deviceId`; `removed_from_shop` after a correct PIN (login, change-pin) |
+| login, change-pin, recover-owner-pin | `device_revoked` for a blocked `deviceId`; `removed_from_shop` after a correct PIN (login, change-pin) or a viewer's correct recovery code |
+| `GET /v1/viewer-events` by a viewer | `removed_from_shop`, `device_revoked` |
 
 The phone's own seller endpoints (`/v1/device/sellers...`) give no reason, only `403 forbidden`.
 
@@ -140,8 +154,8 @@ The phone's own seller endpoints (`/v1/device/sellers...`) give no reason, only 
 | `shopIds` | string[] | always | sorted |
 | `shops` | object[] | always | the same shops in the same order: `id`, `name`, `role` (strings). The name is the one synced from the phones, else the one given at registration. Also `phoneLetter` (string; `null` for a viewer) and `shopCode` (string) |
 | `deviceId` | string | always | as sent |
-| `recoveryCode` | string | register-shop and recover-owner-pin; change-pin only for an owner replacing a temp PIN from support with no code left | `XXXX-XXXX-XXXX`; show once. Absent (not null) elsewhere |
-| `needsRecoveryCode` | boolean | owner only | `true` when the owner has no usable code. Absent (not null) for a salesperson and a viewer |
+| `recoveryCode` | string | register-shop and recover-owner-pin; change-pin only for an owner replacing a temp PIN from support with no code left, and for a viewer replacing any temp PIN | `XXXX-XXXX-XXXX`; show once. Absent (not null) elsewhere |
+| `needsRecoveryCode` | boolean | owner and viewer | `true` when they have no usable code. Absent (not null) for a salesperson |
 
 ### Capabilities, plans and limits
 
@@ -151,7 +165,7 @@ The full list and the record mapping are in `contract/README.md` "Capabilities a
 - **Roles**: an owner has all 31 capabilities; a salesperson has `sell`, `take_debt_payment`,
   `view_today`, `view_owed`, `manage_customers`, `view_items`, `receive_stock`, `invoices`; a viewer
   has `view_today`, `view_today_spent`, `view_owed`, `view_items`, `view_suppliers`, `view_reports`,
-  `view_profit`, `view_all_shops`, `view_changes`.
+  `view_profit` (not while the owner's switch for them is off), `view_all_shops`, `view_changes`.
   Every plan, `free` included, allows `invoices`.
 - **Plans** are rows of the `plans` table, one per owner account (`app_user.plan_id`): `pilot`
   (everything, no limits; the default), `free` (no `view_reports`, `view_profit`, `set_costs`,
@@ -207,7 +221,8 @@ Errors: `400 invalid_phone|invalid_pin|invalid_deviceId|invalid_deviceName|inval
 | `knownRoles` | string[] | no | as login; without `viewer` in it a viewer gets `403 app_update_required` and the PIN stays as it was |
 
 Ends every other session of the user. An owner who replaces a temp PIN from support and has no unused
-recovery code gets a new one in `recoveryCode`, once; nobody else does (contract decision 31).
+recovery code gets a new one in `recoveryCode`, once (contract decision 31). A viewer gets one with
+every temp PIN they replace, and the one they had stops working then (decision 40). Nobody else does.
 Errors: `400 invalid_phone|invalid_pin|invalid_newPin|invalid_deviceId|invalid_deviceName|invalid_body`, `401 invalid_credentials`, `403 removed_from_shop` (only after a correct PIN), `403 app_update_required` (a viewer only, after a correct PIN), `403 device_revoked`, `429 too_many_attempts`.
 
 ### `POST /v1/auth/recover-owner-pin` (no bearer) → `200` Session with a new `recoveryCode`
@@ -219,13 +234,15 @@ Errors: `400 invalid_phone|invalid_pin|invalid_newPin|invalid_deviceId|invalid_d
 | `newPin` | string | yes | 6 digits |
 | `deviceId` | string | yes | UUID |
 | `deviceName` | string | yes | 1 to 100 characters |
+| `knownRoles` | string[] | no | as login; without `viewer` in it a viewer gets `403 app_update_required` and the code is not used up |
 
-Errors: `400 invalid_phone|invalid_newPin|invalid_deviceId|invalid_deviceName|invalid_body`, `401 invalid_credentials` (also for a salesperson), `403 device_revoked`, `429 too_many_attempts`.
+For an owner and a viewer; the path is from before there were viewers. Ends every other session of the user.
+Errors: `400 invalid_phone|invalid_newPin|invalid_deviceId|invalid_deviceName|invalid_body`, `401 invalid_credentials` (also for a salesperson), `403 removed_from_shop` and `403 app_update_required` (a viewer only, after a correct code), `403 device_revoked`, `429 too_many_attempts`.
 
-### `POST /v1/auth/new-recovery-code` (bearer, owner) → `200`
+### `POST /v1/auth/new-recovery-code` (bearer, owner or viewer) → `200`
 
 Request `{"pin": string}` (required, 6 digits). Response `{"recoveryCode": string}`.
-Errors: `401 unauthorized`, `403 forbidden` (salesperson token), `400 invalid_pin|invalid_body`, `401 invalid_credentials`, `403 pin_change_required`, `403 owner_only`, `429 too_many_attempts`.
+Errors: `401 unauthorized`, `403 forbidden` (salesperson token), `403 removed_from_shop` (a removed viewer, after a correct PIN), `400 invalid_pin|invalid_body`, `401 invalid_credentials`, `403 pin_change_required`, `403 owner_only`, `429 too_many_attempts`.
 
 ### `POST /v1/auth/refresh` (no bearer) → `200` Session
 
@@ -403,10 +420,10 @@ none). It is written in the same transaction as what it records.
 | `RECOVERY_FAILED` | a counted wrong recovery code: recover-owner-pin | 90 days |
 | `SIGN_IN_LOCKED` | the 5th wrong try locked the account; next to that try's own row | 90 days |
 | `PIN_CHANGED` | the person changed their own PIN (change-pin), a temp PIN included | 365 days |
-| `PIN_RECOVERED` | an owner set a new PIN with the recovery code | 365 days |
-| `STAFF_PIN_RESET` | an owner gave a salesperson a temp PIN; the row's user is the salesperson | 365 days |
+| `PIN_RECOVERED` | an owner or a viewer set a new PIN with their recovery code | 365 days |
+| `STAFF_PIN_RESET` | an owner gave a salesperson or a viewer a temp PIN; the row's user is that person | 365 days |
 | `SUPPORT_PIN_RESET` | support gave an owner a temp PIN | 365 days |
-| `OWNER_NEW_RECOVERY_CODE`, `OWNER_RESTORE_PUSH` | a signed-in owner made a new code; a restore push (counts only) | not deleted |
+| `OWNER_NEW_RECOVERY_CODE`, `OWNER_RESTORE_PUSH` | a signed-in owner or viewer made a new code (a viewer's row has no shop); a restore push (counts only) | not deleted |
 
 - **Never stored**: a PIN, a recovery code, a token, a hash, a typed phone number, the caller's address.
 - **No row** for a number that has no account, for a try made while the account is locked (it is not
@@ -415,6 +432,8 @@ none). It is written in the same transaction as what it records.
 - A refused request (`401`) keeps its row: these flows do not roll back on a refusal (`AuthFailure`).
 - About one history write in a hundred also deletes old rows, at most 500 at a time. There is no
   scheduled job, so on a quiet server a row can stay longer than the table says.
+- What an owner does with a viewer is kept apart, in `viewer_event` (V29), and never deleted: the
+  viewer and the owner read it (`GET /v1/viewer-events`). It holds their names as they were then.
 
 ## Risks for the pilot
 

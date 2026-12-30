@@ -1,0 +1,10 @@
+{
+  "method": "POST",
+  "path": "/v1/viewers/{viewerId}/sees-profit",
+  "bearer": "owner",
+  "request": {
+    "seesProfit": false
+  },
+  "status": 204,
+  "response": null
+}
