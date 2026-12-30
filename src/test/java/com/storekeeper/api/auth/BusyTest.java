@@ -176,7 +176,7 @@ class BusyTest {
             List<Future<Response>> logins = new ArrayList<>();
             for (int i = 0; i < 12; i++) {
                 // Unknown numbers from different addresses: each costs one PIN hash, none is rate limited.
-                String phone = "+23320" + ThreadLocalRandom.current().nextInt(1_000_000, 9_999_999);
+                String phone = AuthClient.newPhone();
                 String ip = "10.9." + i + "." + ThreadLocalRandom.current().nextInt(1, 255);
                 logins.add(pool.submit(() -> given().contentType(ContentType.JSON).header("X-Forwarded-For", ip)
                         .body(Map.of("phone", phone, "pin", AuthClient.PIN, "deviceId", UUID.randomUUID().toString(),

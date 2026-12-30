@@ -17,8 +17,18 @@ final class AuthClient {
     final String ip = "10." + ThreadLocalRandom.current().nextInt(256) + "." + ThreadLocalRandom.current().nextInt(256)
             + "." + ThreadLocalRandom.current().nextInt(1, 255);
 
+    /**
+     * A phone number no other call gets: +233, the number of this JVM (7 digits) and a counter (5 digits), so it
+     * also never meets the fixed 12-digit numbers of the tests. The counter is a system property, because Quarkus
+     * loads the test classes anew for each test profile, and a static field would start again in the same JVM.
+     */
     static String newPhone() {
-        return "+23324" + String.format("%07d", ThreadLocalRandom.current().nextInt(10_000_000));
+        long n;
+        synchronized (System.getProperties()) {
+            n = Long.getLong("storekeeper.test.phones", 0) + 1;
+            System.setProperty("storekeeper.test.phones", Long.toString(n));
+        }
+        return String.format("+233%07d%05d", ProcessHandle.current().pid() % 10_000_000, n);
     }
 
     RequestSpecification req() {
