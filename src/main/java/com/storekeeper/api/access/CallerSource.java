@@ -37,6 +37,19 @@ public interface CallerSource {
         return caller;
     }
 
+    /** The caller, if they see {@code shopId} whole, as its owner or a viewer; otherwise 403. */
+    default Caller requireOwnerOrViewerOf(UUID shopId) {
+        Caller caller = requireShop(shopId);
+        boolean seesAll = switch (caller.role()) {
+            case OWNER, VIEWER -> true;
+            case SALESPERSON -> false;
+        };
+        if (!seesAll) {
+            throw new ForbiddenException("owner or viewer only");
+        }
+        return caller;
+    }
+
     /** The caller, if they are the owner of {@code shopId}; otherwise 403. */
     default Caller requireOwnerOf(UUID shopId) {
         Caller caller = requireOwner();

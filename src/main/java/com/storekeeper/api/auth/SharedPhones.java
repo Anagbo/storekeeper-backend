@@ -265,7 +265,7 @@ public class SharedPhones {
      * 403 unless the caller still has their role in the shop and their device is not blocked (a
      * token can be up to 15 minutes old), the same check as sync.
      */
-    private static void requireStillAllowed(Connection c, Caller caller, UUID shopId) throws SQLException {
+    static void requireStillAllowed(Connection c, Caller caller, UUID shopId) throws SQLException {
         if (!caller.mayAccess(shopId) || Sql.one(c, """
                 SELECT 1 WHERE EXISTS (SELECT 1 FROM membership WHERE user_id = ? AND shop_id = ? AND role = ?)
                   AND NOT EXISTS (SELECT 1 FROM device WHERE id = ? AND revoked_at IS NOT NULL)""",

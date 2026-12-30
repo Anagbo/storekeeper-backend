@@ -94,6 +94,18 @@ public final class AuthApi {
         }
     }
 
+    /**
+     * Someone a record of the shop can name ({@code actorId}, {@code soldBy}). {@code removed}: not in
+     * this shop now (taken off it, or moved to another shop). Never a phone number, a date or a PIN state.
+     */
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    public record Person(String id, String name, String role, boolean removed) {
+        @Override
+        public String toString() {
+            return "Person[id=" + id + ", role=" + role + "]";
+        }
+    }
+
     @JsonInclude(JsonInclude.Include.ALWAYS)
     public record StaffDevice(String id, String name, Long lastSeenAt, Long revokedAt) {
     }
