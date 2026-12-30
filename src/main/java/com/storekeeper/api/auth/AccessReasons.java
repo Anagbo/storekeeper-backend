@@ -16,15 +16,38 @@ public final class AccessReasons {
     }
 
     /**
-     * True when the user belongs to no shop and an owner removed them (a {@code staff_removal} row, or
-     * for a viewer a {@code viewer_link}, which is only ever ended by a removal).
+     * 403 {@code removed_from_shop} when the user belongs to no shop and an owner removed them, else
+     * null. A salesperson has a {@code staff_removal} row then and hears only that; a viewer has an ended
+     * {@code viewer_link} and also hears who removed them and when.
      */
-    static boolean removed(Connection c, UUID userId) throws SQLException {
-        return Boolean.TRUE.equals(Sql.one(c, """
-                SELECT NOT EXISTS (SELECT 1 FROM membership m WHERE m.user_id = ?)
-                   AND (EXISTS (SELECT 1 FROM staff_removal r WHERE r.user_id = ?)
-                        OR EXISTS (SELECT 1 FROM viewer_link l WHERE l.viewer_id = ?))""",
-                rs -> rs.getBoolean(1), userId, userId, userId));
+    static AuthFailure removal(Connection c, UUID userId) throws SQLException {
+        if (Sql.one(c, "SELECT 1 FROM membership m WHERE m.user_id = ? LIMIT 1", rs -> 1, userId) != null) {
+            return null;
+        }
+        if (Sql.one(c, "SELECT 1 FROM staff_removal r WHERE r.user_id = ?", rs -> 1, userId) != null) {
+            return AuthFailure.removedFromShop();
+        }
+        return Sql.one(c, """
+                SELECT o.name, l.removed_at FROM viewer_link l JOIN app_user o ON o.id = l.removed_by
+                WHERE l.viewer_id = ? ORDER BY l.removed_at DESC LIMIT 1""",
+                rs -> AuthFailure.removedFromShop(rs.getString("name"), Sql.instant(rs, "removed_at").toEpochMilli()),
+                userId);
+    }
+
+    /**
+     * 403 {@code device_revoked} for a user who proved who they are, on a phone that is blocked. A viewer
+     * also hears who blocked it and when, if it was the owner whose viewer they are: another owner's name
+     * is not theirs to know, and a block from before V29 has no name.
+     */
+    static AuthFailure phoneBlocked(Connection c, UUID userId, UUID deviceId) throws SQLException {
+        AuthFailure named = Sql.one(c, """
+                SELECT o.name, d.revoked_at FROM device d
+                JOIN viewer_link l ON l.owner_id = d.revoked_by AND l.viewer_id = ? AND l.removed_at IS NULL
+                JOIN app_user o ON o.id = l.owner_id
+                WHERE d.id = ? AND d.revoked_at IS NOT NULL""",
+                rs -> AuthFailure.deviceRevoked(rs.getString("name"), Sql.instant(rs, "revoked_at").toEpochMilli()),
+                userId, deviceId);
+        return named != null ? named : AuthFailure.deviceRevoked();
     }
 
     /** True when the device is blocked, for whatever reason. */
@@ -40,11 +63,12 @@ public final class AccessReasons {
      * blocked; moved to another shop of the owner of {@code shopId}.
      */
     public static AuthFailure forSync(Connection c, UUID userId, UUID deviceId, UUID shopId) throws SQLException {
-        if (removed(c, userId)) {
-            return AuthFailure.removedFromShop();
+        AuthFailure removal = removal(c, userId);
+        if (removal != null) {
+            return removal;
         }
         if (deviceRevoked(c, deviceId)) {
-            return AuthFailure.deviceRevoked();
+            return phoneBlocked(c, userId, deviceId);
         }
         record Shop(String id, String name) {
         }

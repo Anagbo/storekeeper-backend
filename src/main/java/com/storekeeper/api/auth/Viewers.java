@@ -1,5 +1,6 @@
 package com.storekeeper.api.auth;
 
+import com.storekeeper.api.access.Caller;
 import com.storekeeper.api.access.Capability;
 import com.storekeeper.api.access.Plan;
 import com.storekeeper.api.access.Role;
@@ -7,10 +8,12 @@ import io.agroal.api.AgroalDataSource;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import jakarta.transaction.Transactional;
+import jakarta.ws.rs.ForbiddenException;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import org.jboss.logging.Logger;
 
@@ -30,6 +33,9 @@ public class Viewers {
 
     /** Active viewers one owner may have. Not a plan limit, and never counted as salespersons. */
     static final int MAX_VIEWERS = 5;
+
+    /** The most events one call returns, the newest ones. */
+    static final int MAX_EVENTS = 200;
 
     @Inject
     AgroalDataSource dataSource;
@@ -67,9 +73,14 @@ public class Viewers {
             if (!created) {
                 viewerId = reinstate(c, ownerId, phone, name, tempPinHash, now);
             }
+            UUID link = UUID.randomUUID();
             Sql.update(c, """
                     INSERT INTO viewer_link (id, owner_id, viewer_id, sees_profit, added_at, added_by)
-                    VALUES (?, ?, ?, ?, ?, ?)""", UUID.randomUUID(), ownerId, viewerId, seesProfit, now, ownerId);
+                    VALUES (?, ?, ?, ?, ?, ?)""", link, ownerId, viewerId, seesProfit, now, ownerId);
+            keep(c, link, created ? Act.ADDED : Act.ADDED_AGAIN, now);
+            if (!seesProfit) {
+                keep(c, link, Act.PROFIT_OFF, now); // so it shows from the first day
+            }
             int shops = Sql.update(c, """
                     INSERT INTO membership (user_id, shop_id, role, created_at)
                     SELECT ?, o.shop_id, 'viewer', ? FROM membership o WHERE o.user_id = ? AND o.role = 'owner'""",
@@ -140,6 +151,7 @@ public class Viewers {
             UUID link = requireActive(c, ownerId, viewerId);
             if (Sql.update(c, "UPDATE viewer_link SET sees_profit = ? WHERE id = ? AND sees_profit <> ?",
                     r.seesProfit(), link, r.seesProfit()) == 1) {
+                keep(c, link, r.seesProfit() ? Act.PROFIT_ON : Act.PROFIT_OFF, clock.now());
                 LOG.infof("owner %s switched profit %s for viewer %s", ownerId, r.seesProfit() ? "on" : "off", viewerId);
             }
         } catch (SQLException e) {
@@ -155,9 +167,10 @@ public class Viewers {
         try (Connection c = dataSource.getConnection()) {
             requireOwner(c, ownerId);
             AuthService.lockOwnerPlan(c, ownerId, Capability.MANAGE_VIEWERS);
-            requireActive(c, ownerId, viewerId);
+            UUID link = requireActive(c, ownerId, viewerId);
             AuthService.setPinHash(c, viewerId, tempPinHash, true);
             AuthService.revokeUserTokens(c, viewerId, now);
+            keep(c, link, Act.PIN_RESET, now);
             AuthAudit.history(c, AuthAudit.STAFF_PIN_RESET, viewerId, null, now);
             LOG.infof("owner %s reset the PIN of viewer %s", ownerId, viewerId);
         } catch (SQLException e) {
@@ -183,6 +196,7 @@ public class Viewers {
             int shops = Sql.update(c, "DELETE FROM membership WHERE user_id = ? AND role = 'viewer'", viewerId);
             AuthService.revokeUserTokens(c, viewerId, now);
             Sql.update(c, "DELETE FROM device_user WHERE user_id = ?", viewerId);
+            keep(c, link, Act.REMOVED, now);
             LOG.infof("owner %s removed viewer %s from %d shops", ownerId, viewerId, shops);
         } catch (SQLException e) {
             throw new IllegalStateException("remove viewer failed", e);
@@ -191,13 +205,95 @@ public class Viewers {
 
     /** The active link of this owner's viewer; 404 for anybody else, another owner's viewer included. */
     private static UUID requireActive(Connection c, UUID ownerId, UUID viewerId) throws SQLException {
-        UUID link = Sql.one(c, "SELECT id FROM viewer_link WHERE owner_id = ? AND viewer_id = ? AND removed_at IS NULL",
-                rs -> Sql.uuid(rs, "id"), ownerId, viewerId);
+        UUID link = activeLink(c, ownerId, viewerId);
         if (link == null) {
             throw new AuthFailure(404, "not_found");
         }
         return link;
     }
+
+    /** Null when the person is not a viewer of this owner now. */
+    private static UUID activeLink(Connection c, UUID ownerId, UUID userId) throws SQLException {
+        return Sql.one(c, "SELECT id FROM viewer_link WHERE owner_id = ? AND viewer_id = ? AND removed_at IS NULL",
+                rs -> Sql.uuid(rs, "id"), ownerId, userId);
+    }
+
+    // ---------------------------------------------------------------- what was done, kept and readable
+
+    /** What was done with a viewer ({@code viewer_event}); the wire name is the lower-case constant name. */
+    enum Act {
+        ADDED, ADDED_AGAIN, PROFIT_ON, PROFIT_OFF, PIN_RESET, PHONE_BLOCKED, PHONE_REMOVED, REMOVED
+    }
+
+    /**
+     * Keeps what the owner does with a viewer, in the transaction that does it. Call it only when
+     * something changes, and never leave it out of a call that changes something: a viewer must be able
+     * to read all of it.
+     */
+    private static void keep(Connection c, UUID link, Act act, Instant now) throws SQLException {
+        Sql.update(c, """
+                INSERT INTO viewer_event (id, link_id, kind, viewer_name, by_id, by_name, at)
+                SELECT ?, l.id, ?, v.name, o.id, o.name, ?
+                FROM viewer_link l JOIN app_user v ON v.id = l.viewer_id JOIN app_user o ON o.id = l.owner_id
+                WHERE l.id = ?""", UUID.randomUUID(), act.name().toLowerCase(Locale.ROOT), now, link);
+    }
+
+    /**
+     * The owner blocked or removed a phone, and it changed something for this person: kept when they are
+     * one of the owner's viewers, nothing for anybody else.
+     */
+    static void phoneTakenAway(Connection c, UUID ownerId, UUID userId, Act act, Instant now) throws SQLException {
+        UUID link = activeLink(c, ownerId, userId);
+        if (link != null) {
+            keep(c, link, act, now);
+        }
+    }
+
+    /**
+     * A viewer reads what was done with them, an owner what was done with their viewers, also those
+     * removed since; newest first. No plan check: it is a record, not a feature.
+     */
+    @Transactional
+    public List<AuthApi.ViewerEvent> events(Caller caller) {
+        String whose = switch (caller.role()) {
+            case OWNER -> "l.owner_id";
+            case VIEWER -> "l.viewer_id";
+            case SALESPERSON -> throw new ForbiddenException("owner or viewer only");
+        };
+        try (Connection c = dataSource.getConnection()) {
+            if (caller.role() == Role.OWNER) {
+                requireOwner(c, caller.userId());
+            } else {
+                requireStillHere(c, caller);
+            }
+            return Sql.list(c, """
+                    SELECT e.id::text AS id, l.viewer_id::text AS viewer_id, e.viewer_name, e.kind, e.by_name, e.at
+                    FROM viewer_event e JOIN viewer_link l ON l.id = e.link_id
+                    WHERE %s = ? ORDER BY e.seq DESC LIMIT ?""".formatted(whose),
+                    rs -> new AuthApi.ViewerEvent(rs.getString("id"), rs.getString("viewer_id"),
+                            rs.getString("viewer_name"), rs.getString("kind"), rs.getString("by_name"),
+                            Sql.instant(rs, "at").toEpochMilli()),
+                    caller.userId(), MAX_EVENTS);
+        } catch (SQLException e) {
+            throw new IllegalStateException("list viewer events failed", e);
+        }
+    }
+
+    /** A token can be up to 15 minutes old: a viewer who is out, or whose phone is blocked, hears why. */
+    private static void requireStillHere(Connection c, Caller viewer) throws SQLException {
+        AuthFailure removed = AccessReasons.removal(c, viewer.userId());
+        if (removed != null) {
+            throw removed;
+        }
+        if (AccessReasons.deviceRevoked(c, viewer.deviceId())) {
+            throw AccessReasons.phoneBlocked(c, viewer.userId(), viewer.deviceId());
+        }
+        if (!AuthService.hasRole(c, viewer.userId(), Role.VIEWER)) {
+            throw new ForbiddenException("access ended");
+        }
+    }
+
+    // ---------------------------------------------------------------- for the other services
 
     /** The owner's switch for this viewer, as it is now. False without an active link: no costs then. */
     public static boolean seesProfit(Connection c, UUID viewerId) throws SQLException {

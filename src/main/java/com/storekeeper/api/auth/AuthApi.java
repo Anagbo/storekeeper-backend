@@ -105,6 +105,19 @@ public final class AuthApi {
         }
     }
 
+    /**
+     * Something the owner did with a viewer. {@code kind}: {@code added}, {@code added_again},
+     * {@code profit_on}, {@code profit_off}, {@code pin_reset}, {@code phone_blocked},
+     * {@code phone_removed} or {@code removed}. The names are as they were then.
+     */
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    public record ViewerEvent(String id, String viewerId, String viewerName, String kind, String byName, long at) {
+        @Override
+        public String toString() {
+            return "ViewerEvent[id=" + id + ", viewerId=" + viewerId + ", kind=" + kind + "]";
+        }
+    }
+
     public record ResetPin(String tempPin) {
         @Override
         public String toString() {

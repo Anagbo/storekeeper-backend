@@ -136,7 +136,7 @@ public class AuthService {
             String shopName, String country, UUID deviceId, String deviceName) {
         Instant now = clock.now();
         try (Connection c = dataSource.getConnection()) {
-            requireUsableDevice(c, deviceId);
+            requireUsableDevice(c, null, deviceId);
             // The phone's own id becomes the user id, so records made before sign-up carry it already.
             if (Sql.update(c, """
                     INSERT INTO app_user (id, phone, pin_hash, name, created_at, role) VALUES (?, ?, ?, ?, ?, 'owner')
@@ -225,7 +225,7 @@ public class AuthService {
             User user = checkPin(c, phone, pin, deviceId, now);
             Access access = access(c, user.id());
             requireAppKnowsRole(access.role(), r.knownRoles()); // before the PIN is changed
-            requireUsableDevice(c, deviceId);
+            requireUsableDevice(c, user.id(), deviceId);
             setPinHash(c, user.id(), SecretHash.hash(newPin), false);
             revokeUserTokens(c, user.id(), now);
             attachDevice(c, user.id(), deviceId, deviceName, now);
@@ -277,7 +277,7 @@ public class AuthService {
             if (!mayRecover) {
                 throw AuthFailure.invalidCredentials();
             }
-            requireUsableDevice(c, deviceId);
+            requireUsableDevice(c, user.id(), deviceId);
             Sql.update(c, "UPDATE recovery_code SET used_at = ? WHERE user_id = ? AND used_at IS NULL", now, user.id());
             setPinHash(c, user.id(), SecretHash.hash(newPin), false);
             revokeUserTokens(c, user.id(), now);
@@ -585,7 +585,7 @@ public class AuthService {
             // Adding a viewer takes it too, so a viewer and a shop added at once do not miss each other.
             lockOwner(c, ownerId);
             Viewers.lockAllOf(c, ownerId);
-            requireUsableDevice(c, deviceId);
+            requireUsableDevice(c, ownerId, deviceId);
             if (Sql.one(c, """
                     SELECT 1 FROM refresh_token
                     WHERE user_id = ? AND device_id = ? AND revoked_at IS NULL AND rotated_at IS NULL
@@ -683,7 +683,7 @@ public class AuthService {
         // another time and no reason; a phone the owner removed (owner_removed) stays blocked even
         // when it was first blocked by this removal.
         Sql.update(c, """
-                UPDATE device d SET revoked_at = NULL, revoked_reason = NULL
+                UPDATE device d SET revoked_at = NULL, revoked_reason = NULL, revoked_by = NULL
                 FROM staff_removal r JOIN device_user du ON du.user_id = r.user_id
                 WHERE r.user_id = ? AND d.id = du.device_id AND d.revoked_at = r.removed_at
                   AND d.revoked_reason = 'staff_removed'""", user.id());
@@ -789,8 +789,8 @@ public class AuthService {
                     Sql.update(c, "DELETE FROM device_user WHERE device_id = ? AND user_id = ?", deviceId, userId);
                 } else {
                     Sql.update(c, """
-                            UPDATE device SET revoked_at = ?, revoked_reason = 'staff_removed'
-                            WHERE id = ? AND revoked_at IS NULL""", now, deviceId);
+                            UPDATE device SET revoked_at = ?, revoked_reason = 'staff_removed', revoked_by = ?
+                            WHERE id = ? AND revoked_at IS NULL""", now, ownerId, deviceId);
                 }
             }
             LOG.infof("owner %s removed salesperson %s from shop %s (%d devices)", ownerId, userId, shopId,
@@ -915,14 +915,18 @@ public class AuthService {
                 throw new AuthFailure(404, "not_found");
             }
             boolean block = ours.size() == linked.size();
-            if (block) {
-                Sql.update(c, "UPDATE device SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", now, deviceId);
-            }
+            boolean blockedNow = block && Sql.update(c,
+                    "UPDATE device SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL",
+                    now, ownerId, deviceId) == 1;
             int n = 0;
             for (UUID userId : ours) {
-                n += Sql.update(c, """
+                int ended = Sql.update(c, """
                         UPDATE refresh_token SET revoked_at = ?
                         WHERE device_id = ? AND user_id = ? AND revoked_at IS NULL""", now, deviceId, userId);
+                n += ended;
+                if (blockedNow || ended > 0) {
+                    Viewers.phoneTakenAway(c, ownerId, userId, Viewers.Act.PHONE_BLOCKED, now);
+                }
             }
             LOG.infof("owner %s revoked device %s for %d users (%d live tokens, device blocked: %s)",
                     ownerId, deviceId, ours.size(), n, block);
@@ -969,15 +973,20 @@ public class AuthService {
                         deviceId, linked.size() - ours.size());
                 throw new AuthFailure(409, "device_in_other_shops");
             }
-            // Keeps the time of an earlier block; the reason now says the owner removed it.
-            Sql.update(c, """
-                    UPDATE device SET revoked_at = COALESCE(revoked_at, ?), revoked_reason = 'owner_removed'
-                    WHERE id = ?""", now, deviceId);
+            // Keeps the time of an earlier block; the reason now says the owner removed it. Not again when
+            // it says so already: a second call changes nothing.
+            boolean removedNow = Sql.update(c, """
+                    UPDATE device SET revoked_at = COALESCE(revoked_at, ?), revoked_by = COALESCE(revoked_by, ?),
+                           revoked_reason = 'owner_removed'
+                    WHERE id = ? AND revoked_reason IS DISTINCT FROM 'owner_removed'""", now, ownerId, deviceId) == 1;
             int tokens = 0;
             for (UUID userId : ours) {
                 tokens += Sql.update(c, """
                         UPDATE refresh_token SET revoked_at = ?
                         WHERE device_id = ? AND user_id = ? AND revoked_at IS NULL""", now, deviceId, userId);
+                if (removedNow) {
+                    Viewers.phoneTakenAway(c, ownerId, userId, Viewers.Act.PHONE_REMOVED, now);
+                }
             }
             int sellers = Sql.update(c, SharedPhones.FLAG_REMOVED + "device_id = ? AND shop_id IN (" + OWNERS_SHOPS
                     + ")", now, now, deviceId, ownerId);
@@ -1087,9 +1096,10 @@ public class AuthService {
     private Access access(Connection c, UUID userId) throws SQLException {
         Access a = accessOrNull(c, userId);
         if (a == null) {
-            if (AccessReasons.removed(c, userId)) {
+            AuthFailure removal = AccessReasons.removal(c, userId);
+            if (removal != null) {
                 LOG.infof("sign-in refused for user %s: removed from their shop", userId);
-                throw AuthFailure.removedFromShop();
+                throw removal;
             }
             throw AuthFailure.invalidCredentials();
         }
@@ -1102,11 +1112,12 @@ public class AuthService {
      * {@code invalid_refresh}. Read every time, so the phone hears it on every later try.
      */
     private static AuthFailure refreshRefusal(Connection c, StoredToken t) throws SQLException {
-        if (AccessReasons.removed(c, t.userId())) {
-            return AuthFailure.removedFromShop();
+        AuthFailure removal = AccessReasons.removal(c, t.userId());
+        if (removal != null) {
+            return removal;
         }
         if (t.deviceRevokedAt() != null) {
-            return AuthFailure.deviceRevoked();
+            return AccessReasons.phoneBlocked(c, t.userId(), t.deviceId());
         }
         return AuthFailure.invalidRefresh();
     }
@@ -1176,7 +1187,7 @@ public class AuthService {
                 ON CONFLICT (id) DO NOTHING""", deviceId, name, now, now) == 1) {
             LOG.infof("registered device %s for user %s", deviceId, userId);
         } else {
-            requireUsableDevice(c, deviceId);
+            requireUsableDevice(c, userId, deviceId);
             Sql.update(c, "UPDATE device SET name = ?, last_seen_at = ? WHERE id = ?", name, now, deviceId);
         }
         Sql.update(c, """
@@ -1189,12 +1200,14 @@ public class AuthService {
      * 403 {@code device_revoked} if the device is blocked. Called before a sign-in writes anything
      * it should not keep on failure (the services do not roll back on {@link AuthFailure}): a new
      * user and shop, a new PIN, ended sessions or a used recovery code. Locks the device row, so a
-     * revoke cannot slip in before {@link #attachDevice}.
+     * revoke cannot slip in before {@link #attachDevice}. {@code provenUserId}: who proved who they are,
+     * so a viewer can hear who blocked it; null at a registration, where nobody did.
      */
-    private static void requireUsableDevice(Connection c, UUID deviceId) throws SQLException {
+    private static void requireUsableDevice(Connection c, UUID provenUserId, UUID deviceId) throws SQLException {
         if (Boolean.TRUE.equals(Sql.one(c, "SELECT revoked_at IS NOT NULL FROM device WHERE id = ? FOR UPDATE",
                 rs -> rs.getBoolean(1), deviceId))) {
-            throw AuthFailure.deviceRevoked();
+            throw provenUserId == null ? AuthFailure.deviceRevoked()
+                    : AccessReasons.phoneBlocked(c, provenUserId, deviceId);
         }
     }
 

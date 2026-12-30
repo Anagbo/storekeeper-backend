@@ -51,6 +51,19 @@ public class AuthFailure extends WebApplicationException {
                 "message", "You were removed from this shop by the owner."));
     }
 
+    /** {@link #deviceRevoked()} for a viewer: also who did it and when (epoch ms). */
+    static AuthFailure deviceRevoked(String byName, long at) {
+        return new AuthFailure(403, DEVICE_REVOKED, Map.of("error", DEVICE_REVOKED,
+                "message", "This phone was removed or blocked by the shop owner.", "byName", byName, "at", at));
+    }
+
+    /** {@link #removedFromShop()} for a viewer: also who did it and when (epoch ms). */
+    static AuthFailure removedFromShop(String removedByName, long removedAt) {
+        return new AuthFailure(403, REMOVED_FROM_SHOP, Map.of("error", REMOVED_FROM_SHOP,
+                "message", "You were removed from this shop by the owner.",
+                "removedByName", removedByName, "removedAt", removedAt));
+    }
+
     /** 403 {@code moved_shop}: the shop the person belongs to now, with a message the phone may show. */
     public static AuthFailure movedShop(String toShopId, String toShopName) {
         return new AuthFailure(403, MOVED_SHOP, Map.of("error", MOVED_SHOP,
