@@ -15,8 +15,8 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * An owner with two shops and a viewer of both who is signed in. No endpoint makes a viewer yet, so
- * the rows are inserted here.
+ * An owner with two shops and a viewer of both who is signed in. The viewer's rows are inserted here,
+ * with a PIN of his own; {@code ViewersTest} adds one through the endpoint.
  */
 final class ViewerFixture {
 
@@ -69,6 +69,10 @@ final class ViewerFixture {
                 Sql.update(c, "INSERT INTO membership (user_id, shop_id, role, created_at) VALUES (?, ?, 'viewer', ?)",
                         id, shopId, Instant.now());
             }
+            Sql.update(c, """
+                    INSERT INTO viewer_link (id, owner_id, viewer_id, added_at, added_by)
+                    SELECT ?, o.user_id, ?, now(), o.user_id FROM membership o WHERE o.shop_id = ? AND o.role = 'owner'""",
+                    UUID.randomUUID(), id, shopIds[0]);
         } catch (SQLException e) {
             throw new IllegalStateException(e);
         }

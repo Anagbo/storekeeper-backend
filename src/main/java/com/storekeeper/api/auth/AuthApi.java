@@ -81,6 +81,14 @@ public final class AuthApi {
         }
     }
 
+    /** {@code seesProfit}: whether the viewer sees costs and profit; true when left out. */
+    public record NewViewer(String name, String phone, String tempPin, Boolean seesProfit) {
+        @Override
+        public String toString() {
+            return "NewViewer" + HIDDEN;
+        }
+    }
+
     public record ResetPin(String tempPin) {
         @Override
         public String toString() {

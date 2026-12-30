@@ -70,6 +70,13 @@ public final class TestTokens {
                 run(c, """
                         INSERT INTO membership (user_id, shop_id, role) VALUES (?, ?, ?)
                         ON CONFLICT (user_id, shop_id) DO NOTHING""", userId, id, role.claim());
+                if (role == Role.VIEWER) {
+                    // The viewer of the shop's owner, when it has one already; one link, whatever the shops.
+                    run(c, """
+                            INSERT INTO viewer_link (id, owner_id, viewer_id, added_at, added_by)
+                            SELECT gen_random_uuid(), o.user_id, ?, now(), o.user_id FROM membership o
+                            WHERE o.shop_id = ? AND o.role = 'owner' LIMIT 1 ON CONFLICT DO NOTHING""", userId, id);
+                }
             }
         } catch (SQLException e) {
             throw new IllegalStateException(e);

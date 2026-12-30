@@ -578,7 +578,9 @@ public class AuthService {
                 throw new AuthFailure(403, "owner_only");
             }
             // The owner's row before the device's, the same order as sign-in, so the two cannot deadlock.
-            Sql.one(c, "SELECT 1 FROM app_user WHERE id = ? FOR UPDATE", rs -> 1, ownerId);
+            // Adding a viewer takes it too, so a viewer and a shop added at once do not miss each other.
+            lockOwner(c, ownerId);
+            Viewers.lockAllOf(c, ownerId);
             requireUsableDevice(c, deviceId);
             if (Sql.one(c, """
                     SELECT 1 FROM refresh_token
@@ -601,6 +603,7 @@ public class AuthService {
             PriceLevels.createBase(c, shopId);
             Sql.update(c, "INSERT INTO membership (user_id, shop_id, role, created_at) VALUES (?, ?, 'owner', ?)",
                     ownerId, shopId, now);
+            Viewers.giveShop(c, ownerId, shopId, now);
             LOG.infof("owner %s added shop %s", ownerId, shopId);
             Access access = access(c, ownerId);
             List<AuthApi.Shop> shops = ShopCodes.withCodes(c,
@@ -1121,9 +1124,14 @@ public class AuthService {
                 : new Access(Role.fromClaim(shops.get(0).role()).orElseThrow(), shops);
     }
 
-    private static boolean hasRole(Connection c, UUID userId, Role role) throws SQLException {
+    static boolean hasRole(Connection c, UUID userId, Role role) throws SQLException {
         return Sql.one(c, "SELECT 1 FROM membership WHERE user_id = ? AND role = ? LIMIT 1", rs -> 1,
                 userId, role.claim()) != null;
+    }
+
+    /** Holds the owner's row until the transaction ends: what changes the account's shops and people waits its turn. */
+    static void lockOwner(Connection c, UUID ownerId) throws SQLException {
+        Sql.one(c, "SELECT 1 FROM app_user WHERE id = ? FOR UPDATE", rs -> 1, ownerId);
     }
 
     /**
@@ -1131,7 +1139,7 @@ public class AuthService {
      * after the other. 403 {@code not_in_plan} if the plan does not allow {@code needed}.
      */
     static Plan lockOwnerPlan(Connection c, UUID ownerId, Capability needed) throws SQLException {
-        Sql.one(c, "SELECT 1 FROM app_user WHERE id = ? FOR UPDATE", rs -> 1, ownerId);
+        lockOwner(c, ownerId);
         Plan plan = Plans.forUser(c, ownerId);
         if (!plan.allows(Set.of(needed))) {
             LOG.infof("owner %s refused %s: not in plan %s", ownerId, needed.wireName(), plan.planId());
@@ -1182,7 +1190,7 @@ public class AuthService {
     }
 
     /** Hashes a PIN under a {@link HashGate} permit, before the caller takes a database connection. */
-    private String hashOutsideTheDatabase(String pin) {
+    String hashOutsideTheDatabase(String pin) {
         try (HashGate.Permit permit = hashes.enter()) {
             return SecretHash.hash(pin);
         }
