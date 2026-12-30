@@ -15,8 +15,9 @@ import org.jboss.resteasy.reactive.server.ServerRequestFilter;
  * 403 {@code view_only}, whatever the endpoint. It refuses by default and runs before the endpoint is
  * looked up, so one added later is closed too; what a viewer may call is only {@link #ALLOWED}.
  *
- * <p>Requests without a token pass (sign-in, refresh, sign-out, PIN change, recovery): each proves
- * itself in another way. An app must not send a viewer's token on those.
+ * <p>Sign-in, PIN change, refresh, sign-out and recovery are on that list: each proves itself in
+ * another way than a token, and must work for a viewer also when his app sends one with it.
+ * Registration is not: nobody registers a shop while signed in as a viewer.
  *
  * <p>Push checks again itself ({@link #refuseViewer}), so a mistake here alone stores nothing.
  */
@@ -29,7 +30,8 @@ public class ViewOnly {
     private static final Set<String> READS = Set.of("GET", "HEAD", "OPTIONS");
 
     /** The only paths a viewer may call with another method; each decides for the role itself. */
-    static final Set<String> ALLOWED = Set.of("/v1/auth/new-recovery-code");
+    static final Set<String> ALLOWED = Set.of("/v1/auth/login", "/v1/auth/change-pin", "/v1/auth/refresh",
+            "/v1/auth/logout", "/v1/auth/recover-owner-pin", "/v1/auth/new-recovery-code");
 
     @Inject
     CallerSource callers;

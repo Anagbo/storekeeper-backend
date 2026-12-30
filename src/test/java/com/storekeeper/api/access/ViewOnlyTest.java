@@ -22,6 +22,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -30,6 +31,15 @@ import org.junit.jupiter.api.Test;
  */
 @QuarkusTest
 class ViewOnlyTest {
+
+    /** What a viewer's token does not close, and what each answers itself to an empty object. */
+    static final Map<String, String> OPEN = Map.of(
+            "POST /v1/auth/login", "400 invalid_phone",
+            "POST /v1/auth/change-pin", "400 invalid_phone",
+            "POST /v1/auth/recover-owner-pin", "400 invalid_phone",
+            "POST /v1/auth/refresh", "401 invalid_refresh",
+            "POST /v1/auth/logout", "204 ",
+            "POST /v1/auth/new-recovery-code", "403 forbidden");
 
     final UUID shop = UUID.randomUUID();
 
@@ -88,12 +98,13 @@ class ViewOnlyTest {
         Map<String, String> expected = new TreeMap<>();
         Map<String, String> got = new TreeMap<>();
         for (String endpoint : changes) {
-            // On the list, the endpoint's own owner check still answers.
-            expected.put(endpoint, ViewOnly.ALLOWED.contains(endpoint.split(" ")[1]) ? "403 forbidden" : "403 view_only");
+            expected.put(endpoint, OPEN.getOrDefault(endpoint, "403 view_only"));
             got.put(endpoint, answer(endpoint, viewer));
         }
         assertEquals(expected, got);
-        assertEquals(Set.of("/v1/auth/new-recovery-code"), ViewOnly.ALLOWED, "the list is decided, not grown");
+        assertEquals(OPEN.keySet(), ViewOnly.ALLOWED.stream().map(path -> "POST " + path).collect(Collectors.toSet()),
+                "the list is decided, not grown");
+        assertEquals("403 view_only", got.get("POST /v1/auth/register-shop"));
     }
 
     @Test

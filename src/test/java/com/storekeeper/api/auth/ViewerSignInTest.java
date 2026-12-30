@@ -50,6 +50,51 @@ class ViewerSignInTest {
         given().auth().oauth2(v.access()).get("/test/access/" + UUID.randomUUID()).then().statusCode(403);
     }
 
+    /** An app that sends his token along on the sign-in calls does not lock him out; registering stays closed. */
+    @Test
+    void hisOwnTokenDoesNotStandBetweenHimAndHisSignIn() {
+        ViewerFixture v = ViewerFixture.create(client);
+        Map<String, Object> signIn = Map.of("phone", v.phone, "pin", ViewerFixture.PIN, "deviceId",
+                v.deviceId.toString(), "deviceName", "Nana's phone", "knownRoles", ViewerFixture.KNOWN_ROLES);
+        String refresh = withToken(v, "/v1/auth/login", signIn).statusCode(200).body("role", equalTo("viewer"))
+                .extract().path("refreshToken");
+        refresh = withToken(v, "/v1/auth/refresh", Map.of("refreshToken", refresh, "deviceId", v.deviceId.toString()))
+                .statusCode(200).body("role", equalTo("viewer")).extract().path("refreshToken");
+        withToken(v, "/v1/auth/logout", Map.of("refreshToken", refresh)).statusCode(204);
+        client.refresh(refresh, v.deviceId).statusCode(401);
+
+        Map<String, Object> change = new java.util.HashMap<>(signIn);
+        change.put("newPin", ViewerFixture.NEW_PIN);
+        withToken(v, "/v1/auth/change-pin", change).statusCode(200).body("role", equalTo("viewer"));
+
+        withToken(v, "/v1/auth/register-shop", Map.of("phone", AuthClient.newPhone())).statusCode(403)
+                .body("error", equalTo("view_only"));
+    }
+
+    /**
+     * An expired token is refused by Quarkus before the gate and the endpoint, for every role alike: an
+     * app sends none on the sign-in calls. The refresh token itself is not touched by it.
+     */
+    @Test
+    void anExpiredTokenOnARefreshIs401ForEveryRole() {
+        ViewerFixture v = ViewerFixture.create(client);
+        for (String role : List.of("viewer", "owner")) {
+            String expired = io.smallrye.jwt.build.Jwt.issuer("storekeeper").subject(v.userId.toString())
+                    .claim("userId", v.userId.toString()).claim("role", role)
+                    .claim("shopIds", List.of(v.owner.shopId.toString())).claim("deviceId", v.deviceId.toString())
+                    .issuedAt(java.time.Instant.now().minusSeconds(3600))
+                    .expiresAt(java.time.Instant.now().minusSeconds(1800)).sign();
+            client.req().auth().oauth2(expired)
+                    .body(Map.of("refreshToken", v.refresh(), "deviceId", v.deviceId.toString()))
+                    .post("/v1/auth/refresh").then().statusCode(401).body("error", equalTo("unauthorized"));
+        }
+        client.refresh(v.refresh(), v.deviceId).statusCode(200).body("role", equalTo("viewer"));
+    }
+
+    private io.restassured.response.ValidatableResponse withToken(ViewerFixture v, String path, Map<String, ?> body) {
+        return client.req().auth().oauth2(v.access()).body(body).post(path).then();
+    }
+
     /** The plan is the shop's owner's: the same list and limits as the owner's reply, the rights role AND plan. */
     @Test
     void theRightsOnEachPlan() {
