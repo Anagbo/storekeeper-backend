@@ -233,7 +233,7 @@ public class SyncService {
             // is named is stored first, whatever its place in the batch. The answer keeps the batch's order.
             PriceLevels levels = new PriceLevels(c, shopId, restore);
             String[] thingReasons = new String[things.size()];
-            ThingChanges changes = new ThingChanges();
+            ThingChanges changes = new ThingChanges(restore);
             applyThings(c, caller, plan, restore, levels, changes, things, PriceLevels.LEVEL::equals, thingReasons);
             for (Checked<Event> e : events) {
                 String reason = !e.ok() ? e.reason() : rejectPushedRecords ? DEV_FORCED_REJECTION
@@ -252,9 +252,7 @@ public class SyncService {
                 record(things.get(i).id(), thingReasons[i], accepted, rejected);
             }
             Instant now = clock.now();
-            if (!restore) { // what a restore brings back was changed before the wipe, by people it does not name
-                changes.write(c, shopId, caller, now);
-            }
+            changes.write(c, shopId, caller, now); // a restore's too: it may change what is stored
             PushResult result = new PushResult(accepted, rejected, cursor(c, shopId));
             if (restore) {
                 AuthAudit.restorePush(c, shopId, caller.userId(), caller.deviceId(), now,

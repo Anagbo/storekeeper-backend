@@ -27,8 +27,14 @@ import java.util.function.Function;
  * push. A first level price of an item that was there already is one: until then the item's own price
  * counted. {@link #write} stores all of a push's changes with one statement, in the push's transaction.
  *
+ * <p>An owner's restore push is noted by the same rule, so it cannot change a price in silence. Only a
+ * first level price is no change there, whatever is stored: after a wipe an item and its level prices can
+ * come back in different pushes, and such a restore leaves no rows.
+ *
  * <p>Who is the person of the access token. A record's {@code actorId} is that person or missing
- * ({@link PushRecords}), and a thing never names a seller: on a shared phone it is the account signed in.
+ * ({@link PushRecords}), except in a restore, where it may be anyone and is not believed: the owner who
+ * sends the restore changes the value. A thing never names a seller: on a shared phone it is the account
+ * signed in.
  */
 final class ThingChanges {
 
@@ -48,6 +54,11 @@ final class ThingChanges {
 
     private final List<Change> changes = new ArrayList<>();
     private final Set<UUID> newItems = new HashSet<>();
+    private final boolean restore;
+
+    ThingChanges(boolean restore) {
+        this.restore = restore;
+    }
 
     /** A thing was stored; {@code before} is null for a new one. */
     void stored(Thing t, ThingMerge.State before, ThingMerge.State after) {
@@ -93,7 +104,7 @@ final class ThingChanges {
             return;
         }
         UUID item = UUID.fromString(after.fields().get(PriceLevels.PRODUCT_ID).asText());
-        if (before == null && newItems.contains(item)) {
+        if (before == null && (restore || newItems.contains(item))) {
             return;
         }
         UUID level = UUID.fromString(after.fields().get(PriceLevels.LEVEL_ID).asText());

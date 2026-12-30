@@ -22,6 +22,7 @@ import java.sql.Statement;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
@@ -171,12 +172,67 @@ class ThingChangeTest {
         assertEquals(List.of(), rows());
     }
 
+    /** The owner cannot change a stored price in silence by calling the push a restore. */
     @Test
-    void aRestorePushLeavesNoRow() throws SQLException {
-        ObjectNode batch = Fixtures.batch(shop, phone, List.of(), List.of(product(1, "{\"defaultPricePesewas\":1300}")));
-        assertEquals(0, SalespersonPullTest.push(ownerToken, batch.put("restore", true)).get("rejected").size());
-        assertEquals(List.of(), rows());
+    void aRestoreThatChangesWhatIsStoredLeavesRowsOnce() throws SQLException {
+        UUID level = UUID.randomUUID();
+        UUID price = UUID.randomUUID();
+        push(product(1, "{\"cost_price_pesewas\":900}"), thing("priceLevel", level, T, "{\"name\":\"Wholesale\"}"),
+                itemPrice(price, T + 1, item, level, 1000));
+        int before = rows().size();
+
+        ObjectNode[] batch = {itemPrice(price, T + 2, item, level, 950),
+                product(2, "{\"defaultPricePesewas\":1300,\"cost_price_pesewas\":800}")
+                        .put("actorId", UUID.randomUUID().toString()), // believed by no one
+                thing("customer", customer, T + 2, "{\"deletedAt\":" + (T + 2) + "}")};
+        restore(batch);
+        List<String> rows = rows();
+        assertEquals(List.of("price item Milo 400g 1200>1300", "cost item Milo 400g 900>800", "deleted customer Kojo",
+                "level_price item Milo 400g Wholesale 1000>950"), rows.subList(before, rows.size()));
         assertEquals("1300", storedPrice());
+        List<String> who = read("SELECT concat_ws(' ', by_id, by_name, device_id, (extract(epoch FROM at) * 1000)::bigint)");
+        assertEquals(Set.of(owner + " Ama Mensah " + phone + " " + (T + 2)),
+                Set.copyOf(who.subList(before, who.size())), "the owner who sent it, on the phone of the token");
+        List<String> statements = read("SELECT xmin::text || ' ' || cmin::text");
+        assertEquals(1, Set.copyOf(statements.subList(before, statements.size())).size(), "one statement");
+
+        restore(batch);
+        assertEquals(rows, rows(), "sent twice, kept once");
+    }
+
+    @Test
+    void aRestoreOverADeletedItem() throws SQLException {
+        push(product(5, "{\"deletedAt\":" + (T + 5) + "}"));
+        List<String> deleted = List.of("deleted item Milo 400g");
+        restore(product(1, "{\"name\":\"Milo 400g\",\"defaultPricePesewas\":1200,\"deletedAt\":null}"));
+        assertEquals(deleted, rows(), "older than the deletion: it stays deleted");
+        restore(product(6, "{\"defaultPricePesewas\":1250,\"deletedAt\":null}"));
+        assertEquals(List.of("deleted item Milo 400g", "price item Milo 400g 1200>1250", "restored item Milo 400g"),
+                rows());
+    }
+
+    @Test
+    void aRestoreOfTheSameValuesLeavesNoRow() throws SQLException {
+        ObjectNode same = thing("product", item, T, "{\"name\":\"Milo 400g\",\"defaultPricePesewas\":1200,\"deletedAt\":null}");
+        restore(same); // exactly what is stored
+        restore(same.put("at", T + 9)); // and with a newer time
+        assertEquals(List.of(), rows());
+    }
+
+    /** After a wipe nothing is stored: silent, also when an item's level price comes in a later push. */
+    @Test
+    void aRestoreIntoAnEmptyShopLeavesNoRow() throws SQLException {
+        run("DELETE FROM thing WHERE shop_id = '" + shop + "'");
+        UUID level = UUID.randomUUID();
+        ObjectNode product = product(0,
+                "{\"name\":\"Milo 400g\",\"defaultPricePesewas\":1200,\"cost_price_pesewas\":900,\"deletedAt\":null}");
+        ObjectNode gone = thing("customer", customer, T, "{\"name\":\"Kojo\",\"deletedAt\":" + T + "}");
+        ObjectNode price = itemPrice(UUID.randomUUID(), T, item, level, 1000);
+        restore(thing("priceLevel", level, T, "{\"name\":\"Wholesale\"}"), product, gone);
+        restore(price);
+        restore(product, gone, price);
+        assertEquals("1200", storedPrice());
+        assertEquals(List.of(), rows());
     }
 
     /** 200 items, price and cost: 400 rows, in the order of the push, from one statement. */
@@ -202,6 +258,15 @@ class ThingChangeTest {
     /** The thing and its row stand or fall together, wherever the push breaks. */
     @Test
     void aPushThatFailsHalfwayKeepsNeitherTheThingNorTheRow() throws SQLException {
+        breaksHalfway(false);
+    }
+
+    @Test
+    void aRestoreThatFailsHalfwayKeepsNeitherTheThingNorTheRow() throws SQLException {
+        breaksHalfway(true);
+    }
+
+    private void breaksHalfway(boolean restore) throws SQLException {
         UUID bad = UUID.randomUUID();
         ObjectNode[] batch = {product(1, "{\"defaultPricePesewas\":1300}"),
                 thing("product", bad, T, "{\"name\":\"Bad\",\"defaultPricePesewas\":1}")};
@@ -212,23 +277,23 @@ class ThingChangeTest {
             // After the change of the price, before its row.
             run("CREATE TRIGGER test_break BEFORE INSERT ON thing FOR EACH ROW WHEN (NEW.id = '" + bad
                     + "') EXECUTE FUNCTION test_break()");
-            fails(batch);
+            fails(restore, batch);
             run("DROP TRIGGER test_break ON thing");
             // After both: the phone's last seen time is the last thing a push writes.
             run("CREATE TRIGGER test_break BEFORE UPDATE ON device FOR EACH ROW WHEN (NEW.id = '" + phone
                     + "') EXECUTE FUNCTION test_break()");
-            fails(batch);
+            fails(restore, batch);
         } finally {
             run("DROP FUNCTION test_break() CASCADE");
         }
-        push(batch);
+        send(restore, batch);
         assertEquals(List.of("price item Milo 400g 1200>1300"), rows(), "sent again, it is all there, once");
         assertEquals("1300", storedPrice());
     }
 
-    private void fails(ObjectNode... things) throws SQLException {
+    private void fails(boolean restore, ObjectNode... things) throws SQLException {
         given().auth().oauth2(ownerToken).contentType(ContentType.JSON)
-                .body(Fixtures.batch(shop, phone, List.of(), List.of(things)).toString())
+                .body(Fixtures.batch(shop, phone, List.of(), List.of(things)).put("restore", restore).toString())
                 .post("/v1/sync/push").then().statusCode(500);
         assertEquals(List.of(), rows());
         assertEquals("1200", storedPrice());
@@ -253,7 +318,16 @@ class ThingChangeTest {
     }
 
     private void push(ObjectNode... things) {
-        JsonNode r = SalespersonPullTest.push(ownerToken, Fixtures.batch(shop, phone, List.of(), List.of(things)));
+        send(false, things);
+    }
+
+    private void restore(ObjectNode... things) {
+        send(true, things);
+    }
+
+    private void send(boolean restore, ObjectNode... things) {
+        JsonNode r = SalespersonPullTest.push(ownerToken,
+                Fixtures.batch(shop, phone, List.of(), List.of(things)).put("restore", restore));
         assertEquals(0, r.get("rejected").size(), r.toString());
     }
 
