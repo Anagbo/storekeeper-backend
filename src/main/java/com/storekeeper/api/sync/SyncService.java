@@ -233,7 +233,8 @@ public class SyncService {
             // is named is stored first, whatever its place in the batch. The answer keeps the batch's order.
             PriceLevels levels = new PriceLevels(c, shopId, restore);
             String[] thingReasons = new String[things.size()];
-            applyThings(c, caller, plan, restore, levels, things, PriceLevels.LEVEL::equals, thingReasons);
+            ThingChanges changes = new ThingChanges();
+            applyThings(c, caller, plan, restore, levels, changes, things, PriceLevels.LEVEL::equals, thingReasons);
             for (Checked<Event> e : events) {
                 String reason = !e.ok() ? e.reason() : rejectPushedRecords ? DEV_FORCED_REJECTION
                         : !restore && sellers.refuses(e.record()) && !identical(c, e.record(), stamp)
@@ -243,14 +244,18 @@ public class SyncService {
                         : applyEvent(c, e.record(), stamp, costs);
                 record(e.id(), reason, accepted, rejected);
             }
-            applyThings(c, caller, plan, restore, levels, things,
+            applyThings(c, caller, plan, restore, levels, changes, things,
                     kind -> !kind.equals(PriceLevels.LEVEL) && !kind.equals(PriceLevels.ITEM_PRICE), thingReasons);
-            applyThings(c, caller, plan, restore, levels, things, PriceLevels.ITEM_PRICE::equals, thingReasons);
+            applyThings(c, caller, plan, restore, levels, changes, things, PriceLevels.ITEM_PRICE::equals,
+                    thingReasons);
             for (int i = 0; i < thingReasons.length; i++) {
                 record(things.get(i).id(), thingReasons[i], accepted, rejected);
             }
-            PushResult result = new PushResult(accepted, rejected, cursor(c, shopId));
             Instant now = clock.now();
+            if (!restore) { // what a restore brings back was changed before the wipe, by people it does not name
+                changes.write(c, shopId, caller, now);
+            }
+            PushResult result = new PushResult(accepted, rejected, cursor(c, shopId));
             if (restore) {
                 AuthAudit.restorePush(c, shopId, caller.userId(), caller.deviceId(), now,
                         events.size() + things.size(), accepted.size(), rejected.size());
@@ -267,14 +272,15 @@ public class SyncService {
 
     /** Applies the things of the wanted kinds, in batch order, and puts each one's reason at its place. */
     private void applyThings(Connection c, Caller caller, Plan plan, boolean restore, PriceLevels levels,
-            List<Checked<Thing>> things, Predicate<String> wanted, String[] reasons) throws SQLException {
+            ThingChanges changes, List<Checked<Thing>> things, Predicate<String> wanted, String[] reasons)
+            throws SQLException {
         for (int i = 0; i < reasons.length; i++) {
             Checked<Thing> t = things.get(i);
             if (!t.ok()) {
                 reasons[i] = t.reason();
             } else if (wanted.test(t.record().kind())) {
                 reasons[i] = rejectPushedRecords ? DEV_FORCED_REJECTION
-                        : applyThing(c, caller, plan, restore, levels, t.record());
+                        : applyThing(c, caller, plan, restore, levels, changes, t.record());
             }
         }
     }
@@ -332,7 +338,7 @@ public class SyncService {
     }
 
     /** The stored value of a field, whatever its spelling there ({@code cost_price_pesewas} or {@code costPricePesewas}). */
-    private static JsonNode storedUnderAnySpelling(ObjectNode stored, String field) {
+    static JsonNode storedUnderAnySpelling(ObjectNode stored, String field) {
         if (stored == null) {
             return null;
         }
@@ -596,8 +602,9 @@ public class SyncService {
         }
     }
 
-    private String applyThing(Connection c, Caller caller, Plan plan, boolean restore, PriceLevels levels, Thing t)
-            throws SQLException {
+    /** Returns null when accepted, else the rejection reason. What it stores is told to {@code kept}. */
+    private String applyThing(Connection c, Caller caller, Plan plan, boolean restore, PriceLevels levels,
+            ThingChanges kept, Thing t) throws SQLException {
         ThingMerge.State current = null;
         boolean conflict = false;
         try (PreparedStatement ps = c.prepareStatement("""
@@ -659,7 +666,10 @@ public class SyncService {
                 ps.setObject(6, t.id());
                 ps.executeUpdate();
             }
+        } else {
+            return null; // nothing stored
         }
+        kept.stored(t, current, merged);
         return null;
     }
 
