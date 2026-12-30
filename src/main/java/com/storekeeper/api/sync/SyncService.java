@@ -14,6 +14,7 @@ import com.storekeeper.api.auth.AuthAudit;
 import com.storekeeper.api.auth.AuthClock;
 import com.storekeeper.api.auth.AuthFailure;
 import com.storekeeper.api.auth.SharedPhones;
+import com.storekeeper.api.auth.Viewers;
 import com.storekeeper.api.sync.PushRecords.Checked;
 import com.storekeeper.api.sync.PushRecords.Event;
 import com.storekeeper.api.sync.PushRecords.Thing;
@@ -111,6 +112,9 @@ public class SyncService {
                    FROM thing WHERE shop_id = ? AND seq > ? ORDER BY seq LIMIT ?)
                 ) r ORDER BY seq LIMIT ?""")) {
             SyncAccess.require(c, caller, shopId);
+            // The switch as it is now, not as it was when the token was made.
+            OwnerOnly.Sight sight = OwnerOnly.Sight.of(role,
+                    role == Role.VIEWER && Viewers.seesProfit(c, caller.userId()));
             ps.setObject(1, shopId);
             ps.setLong(2, since);
             ps.setInt(3, limit + 1);
@@ -130,18 +134,18 @@ public class SyncService {
                     String name = rs.getString("name");
                     if (rs.getString("rec").equals("e")) {
                         ObjectNode payload = (ObjectNode) mapper.readTree(rs.getString("body"));
-                        if (OwnerOnly.seesEvent(role, name, payload)) {
-                            OwnerOnly.hideInEvent(role, name, payload);
+                        if (OwnerOnly.seesEvent(sight, name, payload)) {
+                            OwnerOnly.hideInEvent(sight, name, payload);
                             events.add(new PulledEvent(rs.getString("id"), rs.getString("shop_id"),
                                     rs.getString("device_id"), rs.getString("actor_id"), rs.getString("sold_by"),
                                     name, rs.getInt("v"),
                                     ms(rs, "created_at"), ms(rs, "received_at"), rs.getString("reversal_of"),
                                     payload, seq));
                         }
-                    } else if (OwnerOnly.seesThing(role, name)) {
+                    } else if (OwnerOnly.seesThing(sight, name)) {
                         ObjectNode data = (ObjectNode) mapper.readTree(rs.getString("body"));
                         ObjectNode clock = (ObjectNode) mapper.readTree(rs.getString("field_clock"));
-                        OwnerOnly.hideInThing(role, name, data, clock);
+                        OwnerOnly.hideInThing(sight, name, data, clock);
                         things.add(new PulledThing(rs.getString("id"), rs.getString("shop_id"), name, data, clock,
                                 ms(rs, "updated_at"), ms(rs, "deleted_at"), seq));
                     }

@@ -199,6 +199,13 @@ public class Viewers {
         return link;
     }
 
+    /** The owner's switch for this viewer, as it is now. False without an active link: no costs then. */
+    public static boolean seesProfit(Connection c, UUID viewerId) throws SQLException {
+        return Boolean.TRUE.equals(Sql.one(c,
+                "SELECT sees_profit FROM viewer_link WHERE viewer_id = ? AND removed_at IS NULL",
+                rs -> rs.getBoolean(1), viewerId));
+    }
+
     /**
      * Holds the accounts of the owner's viewers, so none of them is removed or signs in while a shop is
      * added. After the owner's row and before a phone's.

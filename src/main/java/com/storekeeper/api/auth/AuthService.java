@@ -555,8 +555,12 @@ public class AuthService {
         };
         String name = Sql.one(c, "SELECT name FROM app_user WHERE id = ?", rs -> rs.getString(1), userId);
         Plan plan = Plans.forUser(c, userId);
+        List<String> rights = switch (access.role()) {
+            case OWNER, SALESPERSON -> plan.effectiveNames(access.role());
+            case VIEWER -> plan.effectiveNamesOfViewer(Viewers.seesProfit(c, userId));
+        };
         return new Session(jwt.token(), jwt.expiresAt().toEpochMilli(), raw, expires.toEpochMilli(),
-                userId.toString(), name, access.role().claim(), plan.effectiveNames(access.role()),
+                userId.toString(), name, access.role().claim(), rights,
                 plan.sortedLimits(), plan.allowedNames(), plan.planId(), access.shopIdTexts(), shops,
                 deviceId.toString(), recoveryCode, needsCode);
     }

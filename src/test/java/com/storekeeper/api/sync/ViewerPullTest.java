@@ -24,12 +24,15 @@ class ViewerPullTest {
 
     static final List<String> PAYOUT = List.of("paystackPayoutNumber", "paystackPayoutNetwork", "paystack_payout_number");
 
+    static final List<String> COSTS = List.of("cost_price_pesewas", "cost_at_sale_pesewas", "unitCostPesewas");
+
     final UUID shop1 = UUID.randomUUID();
     final UUID shop2 = UUID.randomUUID();
     final UUID device = UUID.randomUUID();
     final UUID owner = UUID.randomUUID();
+    final UUID viewer = UUID.randomUUID();
     final String ownerToken = TestTokens.token(owner, Role.OWNER, shop1, shop2);
-    final String viewerToken = TestTokens.token(UUID.randomUUID(), Role.VIEWER, shop1, shop2);
+    final String viewerToken = TestTokens.token(viewer, Role.VIEWER, shop1, shop2);
 
     @Test
     void theViewerPullsTheOwnersRecordsOfBothShopsWithoutThePayoutNumber() {
@@ -86,6 +89,99 @@ class ViewerPullTest {
         assertEquals(before, pull(viewerToken, shop1));
     }
 
+    /** The owner switched profit off: no cost in any spelling or clock, and everything else as before. */
+    @Test
+    void withTheSwitchOffTheCostsAreMissingAndNothingElse() {
+        pushEverything(shop1);
+        JsonNode theirs = pull(ownerToken, shop1);
+        seesProfit(false);
+        JsonNode his = pull(viewerToken, shop1);
+
+        for (String cost : COSTS) {
+            assertTrue(theirs.toString().contains(cost), "the owner sees " + cost);
+            assertFalse(his.toString().contains(cost), "hidden: " + cost);
+        }
+        assertEquals(ids(theirs), ids(his), "every record still comes");
+        assertTrue(SalespersonPullTest.transactionKinds(his)
+                .containsAll(Set.of("transaction/expense", "transaction/supplier_payment", "attentionAck/")));
+        assertTrue(SalespersonPullTest.thingKinds(his).contains("supplier"));
+        assertEquals(theirs.get("cursor"), his.get("cursor"));
+        assertFalse(shopThing(his).get("data").has("paystackPayoutNumber"), "the payout number stays hidden too");
+        int sales = 0;
+        for (JsonNode e : his.get("events")) {
+            if (e.at("/payload/type").asText().equals("sale")) {
+                sales++;
+                assertTrue(e.at("/payload/items_json").asText().contains("\"unitPricePesewas\":1200"), e.toString());
+            }
+        }
+        assertTrue(sales > 0, "a sale keeps its lines and prices");
+
+        // On again: a pull from the start has them, and it is what it was at first.
+        seesProfit(true);
+        JsonNode again = pull(viewerToken, shop1);
+        for (String cost : COSTS) {
+            assertTrue(again.toString().contains(cost), "back: " + cost);
+        }
+    }
+
+    /** The same token all along: the database is asked at every pull. What was hidden does not follow later. */
+    @Test
+    void theSwitchCountsFromTheNextPullAndIsNotCaughtUp() {
+        pushEverything(shop1);
+        JsonNode first = pull(viewerToken, shop1);
+        assertTrue(first.toString().contains("unitCostPesewas"));
+
+        seesProfit(false);
+        pushStockArrival();
+        JsonNode second = pull(viewerToken, shop1, first.get("cursor").asLong());
+        assertEquals(1, second.get("events").size());
+        assertFalse(second.toString().contains("unitCostPesewas"));
+
+        seesProfit(true);
+        JsonNode third = pull(viewerToken, shop1, second.get("cursor").asLong());
+        assertEquals(0, third.get("events").size(), "the cursor is past it: the app must load the shop anew");
+        pushStockArrival();
+        JsonNode fourth = pull(viewerToken, shop1, second.get("cursor").asLong());
+        assertEquals(1, fourth.get("events").size());
+        assertTrue(fourth.toString().contains("unitCostPesewas"));
+        JsonNode anew = pull(viewerToken, shop1, first.get("cursor").asLong());
+        assertEquals(2, anew.get("events").size());
+        for (JsonNode e : anew.get("events")) {
+            assertTrue(e.get("payload").hasNonNull("unitCostPesewas"), "loaded anew, both have it");
+        }
+    }
+
+    /** A viewer without a link is nobody's: he gets no cost. (The server makes no such viewer.) */
+    @Test
+    void withoutALinkThereAreNoCosts() {
+        UUID shop = UUID.randomUUID();
+        String stray = TestTokens.token(UUID.randomUUID(), Role.VIEWER, shop); // no owner there yet, so no link
+        JsonNode r = SalespersonPullTest.push(TestTokens.token(owner, Role.OWNER, shop), Fixtures.batch(shop, device,
+                List.of(Fixtures.record("events/stockEvent.json", shop).put("actorId", owner.toString())),
+                List.of(Fixtures.record("things/product.json", shop))));
+        assertEquals(0, r.get("rejected").size(), r.toString());
+        JsonNode his = pull(stray, shop);
+        assertTrue(SalespersonPullTest.thingKinds(his).contains("product"));
+        for (String cost : COSTS) {
+            assertFalse(his.toString().contains(cost), cost);
+        }
+    }
+
+    private void seesProfit(boolean on) {
+        given().auth().oauth2(ownerToken).contentType("application/json").body("{\"seesProfit\":" + on + "}")
+                .post("/v1/viewers/" + viewer + "/sees-profit").then().statusCode(204);
+    }
+
+    private void pushStockArrival() {
+        ObjectNode arrival = Fixtures.record("events/stockEvent.json", shop1).put("actorId", owner.toString());
+        JsonNode r = SalespersonPullTest.push(ownerToken, Fixtures.batch(shop1, device, List.of(arrival), List.of()));
+        assertEquals(0, r.get("rejected").size(), r.toString());
+    }
+
+    private static List<String> ids(JsonNode page) {
+        return Stream.of("events", "things").flatMap(k -> page.get(k).findValuesAsText("seq").stream()).toList();
+    }
+
     /** One of every event type and thing kind of the fixtures, and an expense and a supplier payment. */
     private void pushEverything(UUID shop) {
         List<ObjectNode> events = Stream.concat(
@@ -119,7 +215,11 @@ class ViewerPullTest {
     }
 
     private static JsonNode pull(String token, UUID shop) {
+        return pull(token, shop, 0);
+    }
+
+    private static JsonNode pull(String token, UUID shop, long since) {
         return SalespersonPullTest.json(given().auth().oauth2(token).queryParam("shopId", shop.toString())
-                .get("/v1/sync/pull").then().statusCode(200).extract().asString());
+                .queryParam("since", since).get("/v1/sync/pull").then().statusCode(200).extract().asString());
     }
 }

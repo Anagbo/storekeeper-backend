@@ -27,24 +27,35 @@ import java.util.Set;
  *       things, as a whole.</li>
  * </ul>
  *
+ * <p>A viewer receives all of it but the payout number and network, and the costs (the first three)
+ * only while the owner lets them see profit: {@link Sight}.
+ *
  * <p>A salesperson's own sale lines therefore come back without cost. The owner pulls them with
  * the item cost the server held when it first received the sale ({@link SaleCostStamp}); a line
  * whose item had no cost then stays without one, and the owner's device uses the current cost.
  */
 public final class OwnerOnly {
 
-    public static final Map<String, Set<String>> THING_FIELDS = Map.of(
-            "product", Set.of("cost_price_pesewas", "costPricePesewas"),
+    /** Thing fields that hold a cost. With {@link #EVENT_FIELDS} and {@link #LINE_FIELDS}, every cost there is. */
+    private static final Map<String, Set<String>> THING_COSTS = Map.of(
+            "product", Set.of("cost_price_pesewas", "costPricePesewas"));
+
+    /** Where the shop's Paystack money is paid out: only the owner's. */
+    private static final Map<String, Set<String>> PAYOUT = Map.of(
             "shop", Set.of("paystackPayoutNumber", "paystackPayoutNetwork"));
 
-    /** Top-level payload fields per event type. */
+    public static final Map<String, Set<String>> THING_FIELDS = Map.of(
+            "product", THING_COSTS.get("product"),
+            "shop", PAYOUT.get("shop"));
+
+    /** Top-level payload fields per event type. All of them are costs. */
     public static final Map<String, Set<String>> EVENT_FIELDS = Map.of(
             "stockEvent", Set.of("unitCostPesewas"));
 
     /** Event payload field that holds the sale lines as a JSON string. */
     public static final String ITEMS_JSON = "items_json";
 
-    /** Keys removed from every line inside {@link #ITEMS_JSON}, per event type. */
+    /** Keys removed from every line inside {@link #ITEMS_JSON}, per event type. All of them are costs. */
     public static final Map<String, Set<String>> LINE_FIELDS = Map.of(
             "transaction", Set.of("cost_at_sale_pesewas"));
 
@@ -59,50 +70,60 @@ public final class OwnerOnly {
      */
     public static final Set<String> TRANSACTION_TYPES = Set.of("expense", "supplier_payment");
 
-    /**
-     * Thing fields a viewer never receives: where the shop's Paystack money is paid out. Everything
-     * else the owner pulls, a viewer pulls too (costs, expenses, supplier payments, suppliers).
-     */
-    public static final Map<String, Set<String>> VIEWER_THING_FIELDS = Map.of(
-            "shop", Set.of("paystackPayoutNumber", "paystackPayoutNetwork"));
-
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private OwnerOnly() {
     }
 
-    // ---- what pull gives each role
+    // ---- what pull gives each person
 
-    static boolean seesEvent(Role role, String type, JsonNode payload) {
-        return switch (role) {
+    /**
+     * Who is pulling, and whether costs are for their eyes. Costs are one matter and the same fields for
+     * everybody ({@link #THING_COSTS}, {@link #EVENT_FIELDS}, {@link #LINE_FIELDS}); this is the one place
+     * that says who sees them.
+     */
+    record Sight(Role role, boolean costs) {
+
+        /** {@code viewerSeesProfit}: the owner's switch for this viewer, read now; nobody else has one. */
+        static Sight of(Role role, boolean viewerSeesProfit) {
+            return new Sight(role, switch (role) {
+                case OWNER -> true;
+                case SALESPERSON -> false;
+                case VIEWER -> viewerSeesProfit;
+            });
+        }
+    }
+
+    /** Expenses, supplier payments and suppliers are no costs: a viewer gets them with or without the switch. */
+    static boolean seesEvent(Sight sight, String type, JsonNode payload) {
+        return switch (sight.role()) {
             case OWNER, VIEWER -> true;
             case SALESPERSON -> salespersonSeesEvent(type, payload);
         };
     }
 
-    static boolean seesThing(Role role, String kind) {
-        return switch (role) {
+    static boolean seesThing(Sight sight, String kind) {
+        return switch (sight.role()) {
             case OWNER, VIEWER -> true;
             case SALESPERSON -> salespersonSeesThing(kind);
         };
     }
 
-    /** Removes what the role may not see from an event's payload, in place. */
-    static void hideInEvent(Role role, String type, ObjectNode payload) {
-        switch (role) {
-            case OWNER, VIEWER -> { }
-            case SALESPERSON -> hideEventFields(type, payload);
+    /** Removes what the person may not see from an event's payload, in place. */
+    static void hideInEvent(Sight sight, String type, ObjectNode payload) {
+        if (!sight.costs()) {
+            hideEventFields(type, payload);
         }
     }
 
-    /** Removes what the role may not see from a thing's data and field clock, in place. */
-    static void hideInThing(Role role, String kind, ObjectNode data, ObjectNode fieldClock) {
-        Set<String> hidden = switch (role) {
-            case OWNER -> Set.of();
-            case SALESPERSON -> thingFields(kind);
-            case VIEWER -> VIEWER_THING_FIELDS.getOrDefault(kind, Set.of());
-        };
-        hide(hidden, data, fieldClock);
+    /** Removes what the person may not see from a thing's data and field clock, in place. */
+    static void hideInThing(Sight sight, String kind, ObjectNode data, ObjectNode fieldClock) {
+        if (!sight.costs()) {
+            hide(THING_COSTS.getOrDefault(kind, Set.of()), data, fieldClock);
+        }
+        if (sight.role() != Role.OWNER) {
+            hide(PAYOUT.getOrDefault(kind, Set.of()), data, fieldClock);
+        }
     }
 
     public static Set<String> thingFields(String kind) {

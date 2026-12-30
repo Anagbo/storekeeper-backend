@@ -61,6 +61,19 @@ public record Plan(String planId, Set<Capability> allowed, Map<String, Long> lim
         return names(effective(role));
     }
 
+    /**
+     * The same for a viewer, whose owner decides whether they see profit: without it
+     * {@link Capability#VIEW_PROFIT} is not theirs on any plan.
+     */
+    public List<String> effectiveNamesOfViewer(boolean seesProfit) {
+        EnumSet<Capability> out = EnumSet.noneOf(Capability.class);
+        out.addAll(effective(Role.VIEWER));
+        if (!seesProfit) {
+            out.remove(Capability.VIEW_PROFIT);
+        }
+        return names(out);
+    }
+
     /** What the plan allows before the role is applied, as wire names in the order of {@link Capability}. */
     public List<String> allowedNames() {
         return names(allowed);

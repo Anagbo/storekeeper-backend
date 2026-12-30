@@ -164,6 +164,25 @@ class ViewersTest {
         }
     }
 
+    @Test
+    void viewProfitGoesAndComesWithTheSwitchAtTheNextRefresh() {
+        ViewerFixture v = ViewerFixture.create(client);
+        List<String> without = PlansAuthTest.VIEWER.stream().filter(c -> !c.equals("view_profit")).toList();
+        String refresh = v.refresh();
+        for (boolean on : new boolean[] {false, true}) {
+            setSeesProfit(v.ownerAccess, v.userId.toString(), on).statusCode(204);
+            refresh = client.refresh(refresh, v.deviceId).statusCode(200)
+                    .body("capabilities", equalTo(on ? PlansAuthTest.VIEWER : without))
+                    .body("planCapabilities", equalTo(PlansAuthTest.ALL)) // the plan is the owner's, not his switch
+                    .extract().path("refreshToken");
+        }
+        setSeesProfit(v.ownerAccess, v.userId.toString(), false).statusCode(204);
+        ViewerFixture.login(client, v.phone, ViewerFixture.PIN, v.deviceId, ViewerFixture.KNOWN_ROLES).statusCode(200)
+                .body("capabilities", equalTo(without));
+        client.login(v.owner.phone, AuthClient.PIN, v.owner.deviceId).statusCode(200)
+                .body("capabilities", equalTo(PlansAuthTest.ALL));
+    }
+
     // ---------------------------------------------------------------- the calls, also for other tests
 
     static io.restassured.specification.RequestSpecification owner(String access) {
