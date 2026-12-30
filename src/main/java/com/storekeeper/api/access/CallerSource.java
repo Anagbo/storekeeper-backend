@@ -1,6 +1,7 @@
 package com.storekeeper.api.access;
 
 import jakarta.ws.rs.ForbiddenException;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
@@ -11,6 +12,12 @@ public interface CallerSource {
 
     /** The caller of the current request; throws 401 if it cannot be established. */
     Caller current();
+
+    /**
+     * The role in the request's token, for {@link ViewOnly}, which also runs before the endpoints that
+     * need no token. Empty without a token or with a role this server does not know: never a refusal.
+     */
+    Optional<Role> tokenRole();
 
     /** The caller, if they may access {@code shopId}; otherwise 403. */
     default Caller requireShop(UUID shopId) {

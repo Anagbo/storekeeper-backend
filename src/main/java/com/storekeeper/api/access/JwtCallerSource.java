@@ -8,6 +8,7 @@ import jakarta.json.JsonValue;
 import jakarta.ws.rs.NotAuthorizedException;
 import java.util.Collection;
 import java.util.HashSet;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import org.eclipse.microprofile.jwt.JsonWebToken;
@@ -38,15 +39,23 @@ public class JwtCallerSource implements CallerSource {
         }
     }
 
+    @Override
+    public Optional<Role> tokenRole() {
+        return jwt == null || jwt.getRawToken() == null ? Optional.empty() : Role.fromClaim(textClaim("role"));
+    }
+
     private String stringClaim(String name) {
+        String text = textClaim(name);
+        if (text == null) {
+            throw unauthorized();
+        }
+        return text;
+    }
+
+    /** Null when the claim is missing or not a text. */
+    private String textClaim(String name) {
         Object v = jwt.getClaim(name);
-        if (v instanceof JsonString s) {
-            return s.getString();
-        }
-        if (v instanceof String s) {
-            return s;
-        }
-        throw unauthorized();
+        return v instanceof JsonString s ? s.getString() : v instanceof String s ? s : null;
     }
 
     private static Set<UUID> shopIds(Object claim) {

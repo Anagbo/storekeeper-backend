@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.storekeeper.api.access.Caller;
 import com.storekeeper.api.access.CallerSource;
+import com.storekeeper.api.access.ViewOnly;
 import com.storekeeper.api.sync.PushRecords.Checked;
 import com.storekeeper.api.sync.PushRecords.Event;
 import com.storekeeper.api.sync.PushRecords.Thing;
@@ -55,6 +56,8 @@ public class SyncResource {
     @Produces(MediaType.APPLICATION_JSON)
     public Response push(byte[] body) {
         SyncMeasurement.Counts counts = SyncMeasurement.forCall(request, "/v1/sync/push");
+        // Again after the request filter, before any record is looked at: the whole push, nothing stored.
+        ViewOnly.refuseViewer(callers.current());
         if (body.length > MAX_BYTES) {
             return tooLarge();
         }
