@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/v1/auth/login",
+  "bearer": null,
+  "request": {
+    "phone": "+233271234567",
+    "pin": "739164",
+    "deviceId": "0193a8c0-0000-7000-8000-0000000000d5",
+    "deviceName": "Samsung S21",
+    "knownRoles": ["owner", "salesperson"]
+  },
+  "status": 403,
+  "response": {
+    "error": "app_update_required"
+  }
+}

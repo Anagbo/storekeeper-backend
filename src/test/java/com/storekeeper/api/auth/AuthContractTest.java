@@ -558,6 +558,53 @@ class AuthContractTest {
                 .post("/v1/shops/" + UUID.randomUUID() + "/staff"));
     }
 
+    // ---------------------------------------------------------------- the viewer
+
+    @Test
+    void loginOfAViewer() {
+        ViewerFixture v = ViewerFixture.create(client);
+        ObjectNode f = load("login-viewer.json");
+        Response res = call(f, null, viewerLogin(f, v), Map.of());
+        check(f, res);
+        assertEquals("viewer", res.path("role"));
+        assertEquals(f.at("/response/capabilities").toString(),
+                JSON.valueToTree(res.path("capabilities")).toString(), "the viewer's rights are the contract itself");
+    }
+
+    @Test
+    void appUpdateRequired() {
+        ViewerFixture v = ViewerFixture.create(client);
+        ObjectNode f = load("errors/app_update_required.json");
+        check(f, call(f, null, viewerLogin(f, v), Map.of()));
+    }
+
+    @Test
+    void viewOnly() {
+        ViewerFixture v = ViewerFixture.create(client);
+        ObjectNode f = load("errors/view_only.json");
+        ObjectNode req = (ObjectNode) f.get("request").deepCopy();
+        req.put("shopId", v.owner.shopId.toString());
+        req.put("deviceId", v.deviceId.toString());
+        req.put("batchId", UUID.randomUUID().toString());
+        check(f, call(f, v.access(), req, Map.of()));
+    }
+
+    @Test
+    void people() {
+        ViewerFixture v = ViewerFixture.create(client);
+        PlansAuthTest.addStaff(v.owner, v.owner.shopId, AuthClient.newPhone()).statusCode(201);
+        ObjectNode f = load("people.json");
+        check(f, call(f, v.access(), null, Map.of("shopId", v.owner.shopId.toString())));
+    }
+
+    private static ObjectNode viewerLogin(ObjectNode fixture, ViewerFixture v) {
+        ObjectNode req = request(fixture, AuthApi.Login.class);
+        req.put("phone", v.phone);
+        req.put("pin", ViewerFixture.PIN);
+        req.put("deviceId", v.deviceId.toString());
+        return req;
+    }
+
     // ---------------------------------------------------------------- helpers
 
     static ObjectNode load(String name) {

@@ -1,0 +1,16 @@
+{
+  "method": "POST",
+  "path": "/v1/sync/push",
+  "bearer": "viewer",
+  "request": {
+    "deviceId": "0193a8c0-0000-7000-8000-0000000000d5",
+    "batchId": "0193a8c0-0000-7000-8000-0000000000b9",
+    "shopId": "0193a8c0-0000-7000-8000-0000000000a1",
+    "events": [],
+    "things": []
+  },
+  "status": 403,
+  "response": {
+    "error": "view_only"
+  }
+}

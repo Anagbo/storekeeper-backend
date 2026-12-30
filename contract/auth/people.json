@@ -1,0 +1,12 @@
+{
+  "method": "GET",
+  "path": "/v1/shops/{shopId}/people",
+  "bearer": "viewer",
+  "request": null,
+  "status": 200,
+  "response": [
+    { "id": "5f0c2d7e-8a41-4b6e-9c3a-1e2f4d6b8a90", "name": "Ama Mensah", "role": "owner", "removed": false },
+    { "id": "d41f6a02-93be-4c7d-8e15-7a0b2c9f5d68", "name": "Esi Owusu", "role": "salesperson", "removed": true },
+    { "id": "8c3e9b1a-4d2f-47a6-b5e0-92c17f3d6e41", "name": "Kofi Boateng", "role": "salesperson", "removed": false }
+  ]
+}
