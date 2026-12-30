@@ -40,8 +40,8 @@ class PriceLevelMigrationTest {
     }
 
     /** A new empty database, dropped afterwards. */
-    void onFreshDatabase(Work work) throws SQLException {
-        String name = "levels_test_" + UUID.randomUUID().toString().replace("-", "");
+    static void onFreshDatabase(AgroalDataSource database, String databasePassword, Work work) throws SQLException {
+        String name = "migration_test_"+ UUID.randomUUID().toString().replace("-", "");
         try (Connection c = database.getConnection(); Statement admin = c.createStatement()) {
             PGSimpleDataSource fresh = new PGSimpleDataSource();
             fresh.setUrl(c.getMetaData().getURL());
@@ -61,7 +61,7 @@ class PriceLevelMigrationTest {
 
     @Test
     void everyExistingShopGetsOneBaseLevelAndItsRecordsStayAsTheyWere() throws SQLException {
-        onFreshDatabase((c, source) -> {
+        onFreshDatabase(database, databasePassword, (c, source) -> {
             Flyway.configure().dataSource(source).target("24").load().migrate();
             UUID shop = UUID.randomUUID();
             UUID other = UUID.randomUUID();

@@ -4,7 +4,9 @@ import java.util.Optional;
 
 public enum Role {
     OWNER("owner"),
-    SALESPERSON("salesperson");
+    SALESPERSON("salesperson"),
+    /** "Owner (view only)" in the app: sees the shops of an account like its owner and changes nothing. */
+    VIEWER("viewer");
 
     private final String claim;
 
