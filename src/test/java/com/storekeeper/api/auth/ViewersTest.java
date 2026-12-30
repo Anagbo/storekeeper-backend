@@ -3,6 +3,8 @@ package com.storekeeper.api.auth;
 import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.equalTo;
+import static org.hamcrest.Matchers.hasKey;
+import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -181,6 +183,73 @@ class ViewersTest {
                 .body("capabilities", equalTo(without));
         client.login(v.owner.phone, AuthClient.PIN, v.owner.deviceId).statusCode(200)
                 .body("capabilities", equalTo(PlansAuthTest.ALL));
+    }
+
+    /** Off and on again between two refreshes leaves the rights as they were; the time still tells it. */
+    @Test
+    void profitSwitchAtMovesWithEveryRealSwitchOnly() {
+        ViewerFixture v = ViewerFixture.create(client);
+        String id = v.userId.toString();
+        long added = row(v.ownerAccess, id).getLong("addedAt");
+        assertEquals(added, v.session.get("profitSwitchAt"), "never switched: the time he was added");
+
+        setSeesProfit(v.ownerAccess, id, true).statusCode(204); // on already
+        ValidatableResponse reply = client.refresh(v.refresh(), v.deviceId).statusCode(200)
+                .body("profitSwitchAt", equalTo(added));
+
+        long last = added;
+        for (boolean on : new boolean[] {false, true}) {
+            setSeesProfit(v.ownerAccess, id, on).statusCode(204);
+            reply = client.refresh(reply.extract().path("refreshToken"), v.deviceId).statusCode(200);
+            long switched = reply.extract().<Long>path("profitSwitchAt");
+            assertTrue(switched > last, "moved at " + on);
+            assertEquals(owner(v.access()).get("/v1/viewer-events").then().extract().<Long>path("[0].at"), switched);
+            last = switched;
+            setSeesProfit(v.ownerAccess, id, on).statusCode(204); // the same value again
+            reply = client.refresh(reply.extract().path("refreshToken"), v.deviceId).statusCode(200)
+                    .body("profitSwitchAt", equalTo(last));
+        }
+
+        // Off and on between two refreshes: the same rights as before, and another time.
+        Object rights = reply.extract().path("capabilities");
+        setSeesProfit(v.ownerAccess, id, false).statusCode(204);
+        setSeesProfit(v.ownerAccess, id, true).statusCode(204);
+        reply = client.refresh(reply.extract().path("refreshToken"), v.deviceId).statusCode(200)
+                .body("capabilities", equalTo(rights));
+        long both = reply.extract().<Long>path("profitSwitchAt");
+        assertTrue(both > last);
+        ViewerFixture.login(client, v.phone, ViewerFixture.PIN, v.deviceId, ViewerFixture.KNOWN_ROLES).statusCode(200)
+                .body("profitSwitchAt", equalTo(both));
+    }
+
+    @Test
+    void profitSwitchAtIsInEverySessionReplyOfAViewerAndOfNobodyElse() {
+        ViewerFixture v = ViewerFixture.create(client);
+        String phone = AuthClient.newPhone();
+        UUID device = UUID.randomUUID();
+        String id = add(v.ownerAccess, "Kwame", phone, false).statusCode(201).extract().path("userId");
+        long added = row(v.ownerAccess, id).getLong("addedAt");
+        String code = ViewerFixture.changePin(client, phone, StaffFixture.TEMP_PIN, ViewerFixture.NEW_PIN, device,
+                ViewerFixture.KNOWN_ROLES).statusCode(200).body("profitSwitchAt", equalTo(added))
+                .extract().path("recoveryCode");
+        ViewerFixture.recover(client, phone, code, ViewerFixture.PIN, device, ViewerFixture.KNOWN_ROLES)
+                .statusCode(200).body("profitSwitchAt", equalTo(added));
+
+        // Added again: from then on, whatever was switched before.
+        setSeesProfit(v.ownerAccess, id, true).statusCode(204);
+        call(v.ownerAccess, id, "/remove").statusCode(204);
+        add(v.ownerAccess, "Kwame", phone, true).statusCode(201);
+        long again = row(v.ownerAccess, id).getLong("addedAt");
+        assertTrue(again > added);
+        ViewerFixture.changePin(client, phone, StaffFixture.TEMP_PIN, ViewerFixture.NEW_PIN, device,
+                ViewerFixture.KNOWN_ROLES).statusCode(200).body("profitSwitchAt", equalTo(again));
+
+        StaffFixture staff = StaffFixture.create(client);
+        client.login(staff.owner.phone, AuthClient.PIN, staff.owner.deviceId).statusCode(200)
+                .body("$", not(hasKey("profitSwitchAt")));
+        client.refresh(staff.owner.refresh(), staff.owner.deviceId).statusCode(200)
+                .body("$", not(hasKey("profitSwitchAt")));
+        client.refresh(staff.refresh, staff.deviceId).statusCode(200).body("$", not(hasKey("profitSwitchAt")));
     }
 
     // ---------------------------------------------------------------- the calls, also for other tests

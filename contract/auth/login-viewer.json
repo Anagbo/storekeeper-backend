@@ -28,6 +28,7 @@
       { "id": "0193a8c0-0000-7000-8000-0000000000a2", "name": "Kumasi Branch", "role": "viewer", "phoneLetter": null, "shopCode": "7QX2" }
     ],
     "deviceId": "0193a8c0-0000-7000-8000-0000000000d5",
-    "needsRecoveryCode": false
+    "needsRecoveryCode": false,
+    "profitSwitchAt": 1798617600000
   }
 }

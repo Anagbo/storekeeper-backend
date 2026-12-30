@@ -303,6 +303,26 @@ public class Viewers {
     }
 
     /**
+     * The switch and when it last changed (epoch ms): the last {@code profit_on} or {@code profit_off} since
+     * they were added, else when they were added. Null without an active link.
+     */
+    record ProfitSwitch(boolean on, Long at) {
+    }
+
+    /** Both from one statement, so the session never shows the time of one change with the value of another. */
+    static ProfitSwitch profitSwitch(Connection c, UUID viewerId) throws SQLException {
+        ProfitSwitch found = Sql.one(c, """
+                SELECT l.sees_profit, COALESCE(
+                         (SELECT e.at FROM viewer_event e
+                          WHERE e.link_id = l.id AND e.kind IN ('profit_on', 'profit_off') ORDER BY e.seq DESC LIMIT 1),
+                         l.added_at) AS switched_at
+                FROM viewer_link l WHERE l.viewer_id = ? AND l.removed_at IS NULL""",
+                rs -> new ProfitSwitch(rs.getBoolean("sees_profit"), Sql.instant(rs, "switched_at").toEpochMilli()),
+                viewerId);
+        return found == null ? new ProfitSwitch(false, null) : found;
+    }
+
+    /**
      * Holds the accounts of the owner's viewers, so none of them is removed or signs in while a shop is
      * added. After the owner's row and before a phone's.
      */

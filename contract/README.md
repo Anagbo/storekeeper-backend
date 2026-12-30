@@ -134,10 +134,15 @@ With it off:
 - pull leaves out every cost a salesperson does not get either, from `data`, `payload` and `fieldClock`, in any spelling: the item cost, the cost at sale and the unit cost of a stock arrival. It counts from the next pull, also with an access token from before the switch.
 - everything else still comes: sales with their prices, expenses, supplier payments and suppliers. An expense for stock therefore still shows what was paid in all.
 
-**What the app must do when it changes.** Compare `view_profit` in each session reply with the one before:
-- **gone:** delete every cost stored on the phone, or delete the shops' records and load them anew. The server cannot take back what the phone already has.
-- **back:** load every shop anew, from `since=0`. A record that was pulled without its cost is not sent again by itself: the cursor is past it.
-- **both, unseen:** off and on again between two refreshes leaves `view_profit` as it was, but records pulled in between have no cost. So read `GET /v1/viewer-events` too, and load anew when it has a `profit_off` or `profit_on` that the phone has not seen.
+**`profitSwitchAt`** is in every session reply of a viewer (`login`, `change-pin`, `refresh`, `recover-owner-pin`) and of nobody else: epoch ms, the time the switch last changed, else the time they were added (again). Setting the switch to what it is already does not move it.
+
+**What the app must do when it changes.** Keep `profitSwitchAt` with the shops' records and compare it with the one in each session reply. The same: nothing to do. Another one, or none kept yet:
+- **`view_profit` is not in `capabilities`:** delete every cost stored on the phone, or delete the shops' records and load them anew. The server cannot take back what the phone already has.
+- **`view_profit` is there:** load every shop anew, from `since=0`. A record that was pulled without its cost is not sent again by itself: the cursor is past it. This is also the case when the switch went off and on again between two refreshes: the rights are as they were, but records pulled in between have no cost.
+- Keep the new `profitSwitchAt` only when that is done, so an interrupted load is done again.
+- `view_profit` can also come and go with the plan. Pull does not change then, so there is nothing to load.
+
+`GET /v1/viewer-events` is not needed for this (corrected 30 Dec 2026): it is there for the viewer to read.
 
 ### What was done is kept: `GET /v1/viewer-events`
 `auth/viewer-events.json`: `[{ id, viewerId, viewerName, kind, byName, at }]`, newest first, the last 200. A viewer gets their own; an owner gets those of all their viewers, removed ones included; a salesperson gets `403 forbidden`. On every plan. No call changes or deletes one.

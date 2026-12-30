@@ -201,6 +201,9 @@ public final class AuthApi {
      * {@code recoveryCode} only after registration and recovery: show it once.
      * {@code needsRecoveryCode} only for an owner: true when they have no usable code (after a
      * support reset), so the app prompts them to make one.
+     * {@code profitSwitchAt} only for a viewer: when the owner's switch for costs and profit last
+     * changed (epoch ms), else when the viewer was added. Another time than before means that records
+     * pulled in between may lack their costs, so the app loads its shops anew.
      * {@code capabilities} are what the person may do now (role AND plan), {@code limits} the
      * plan's limits that are set ({@code {}} for the pilot plan) and {@code planId} the plan of
      * the owner; {@code role} stays for older phones. {@code planCapabilities} are what the shop
@@ -212,8 +215,7 @@ public final class AuthApi {
     public record Session(String accessToken, long accessExpiresAt, String refreshToken, long refreshExpiresAt,
             String userId, String name, String role, List<String> capabilities, Map<String, Long> limits,
             List<String> planCapabilities, String planId, List<String> shopIds, List<Shop> shops, String deviceId,
-            String recoveryCode,
-            Boolean needsRecoveryCode) {
+            String recoveryCode, Boolean needsRecoveryCode, Long profitSwitchAt) {
         @Override
         public String toString() {
             return "Session[userId=" + userId + ", role=" + role + ", deviceId=" + deviceId + "]";
