@@ -7,7 +7,8 @@
     "pin": "305718",
     "newPin": "860241",
     "deviceId": "0193a8c0-0000-7000-8000-0000000000d2",
-    "deviceName": "Samsung A14"
+    "deviceName": "Samsung A14",
+    "knownRoles": ["owner", "salesperson", "viewer"]
   },
   "status": 200,
   "response": {

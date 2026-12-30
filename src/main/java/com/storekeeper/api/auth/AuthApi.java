@@ -24,14 +24,20 @@ public final class AuthApi {
         }
     }
 
-    public record Login(String phone, String pin, String deviceId, String deviceName) {
+    /**
+     * {@code knownRoles} (optional, here and in {@link ChangePin}): the role names this app can show.
+     * Read only for a viewer, whom an older app would take for someone else; names the server does
+     * not know are ignored.
+     */
+    public record Login(String phone, String pin, String deviceId, String deviceName, List<String> knownRoles) {
         @Override
         public String toString() {
             return "Login" + HIDDEN;
         }
     }
 
-    public record ChangePin(String phone, String pin, String newPin, String deviceId, String deviceName) {
+    public record ChangePin(String phone, String pin, String newPin, String deviceId, String deviceName,
+            List<String> knownRoles) {
         @Override
         public String toString() {
             return "ChangePin" + HIDDEN;
@@ -128,9 +134,9 @@ public final class AuthApi {
     /**
      * A shop the user may use now. The name is the one synced from the phones, else the registered
      * one. {@code phoneLetter} is this phone's letter in the shop, for receipt numbers: one or two
-     * uppercase letters, A to Z then AA to ZZ. {@code shopCode} is the shop's code for receipt
-     * numbers: 4 symbols of A to Z without I and O and 2 to 9, given by the server, unique across
-     * shops and never changed.
+     * uppercase letters, A to Z then AA to ZZ; null for a viewer, who makes none.
+     * {@code shopCode} is the shop's code for receipt numbers: 4 symbols of A to Z without I and O
+     * and 2 to 9, given by the server, unique across shops and never changed.
      */
     public record Shop(String id, String name, String role, String phoneLetter, String shopCode) {
         Shop withPhoneLetter(String letter) {

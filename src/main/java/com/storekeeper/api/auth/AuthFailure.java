@@ -28,6 +28,9 @@ public class AuthFailure extends WebApplicationException {
     /** The PIN is right but temporary: the person must choose their own (403, at sign-in with {@code role}). */
     public static final String PIN_CHANGE_REQUIRED = "pin_change_required";
 
+    /** A viewer signs in with an app that does not know the role (403): the app must be updated. */
+    public static final String APP_UPDATE_REQUIRED = "app_update_required";
+
     public AuthFailure(int status, String code) {
         this(status, code, Map.of("error", code));
     }
@@ -61,6 +64,14 @@ public class AuthFailure extends WebApplicationException {
      */
     public static AuthFailure pinChangeRequired(Role role) {
         return new AuthFailure(403, PIN_CHANGE_REQUIRED, Map.of("error", PIN_CHANGE_REQUIRED, "role", role.claim()));
+    }
+
+    /**
+     * 403 {@code app_update_required}: the PIN is right, but the app did not say it knows the person's
+     * role. Only after a correct PIN, for the same reason as {@link #pinChangeRequired}.
+     */
+    public static AuthFailure appUpdateRequired() {
+        return new AuthFailure(403, APP_UPDATE_REQUIRED);
     }
 
     public static AuthFailure invalidCredentials() {

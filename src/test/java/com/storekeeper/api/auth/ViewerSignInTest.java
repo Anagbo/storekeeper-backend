@@ -8,7 +8,12 @@ import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.storekeeper.api.access.TestPlans;
+import io.agroal.api.AgroalDataSource;
 import io.quarkus.test.junit.QuarkusTest;
+import jakarta.inject.Inject;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -19,6 +24,9 @@ import org.junit.jupiter.api.Test;
 class ViewerSignInTest {
 
     final AuthClient client = new AuthClient();
+
+    @Inject
+    AgroalDataSource database;
 
     @Test
     void theSessionTheTokenAndARefreshSayViewerForEveryShop() {
@@ -58,6 +66,52 @@ class ViewerSignInTest {
             PlansAuthTest.assertSession(session, "viewer", free ? onFree : PlansAuthTest.VIEWER,
                     free ? FreePlanAuthTest.FREE_LIMITS : Map.of(), plan);
             assertEquals(free ? FreePlanAuthTest.FREE_OWNER : PlansAuthTest.ALL, session.get("planCapabilities"), plan);
+        }
+    }
+
+    /** An app that does not name the role in knownRoles is told to update: after the PIN, and nothing is kept. */
+    @Test
+    void anAppThatDoesNotKnowTheRoleMustBeUpdated() throws SQLException {
+        AuthClient.Owner owner = client.newOwner();
+        String phone = AuthClient.newPhone();
+        UUID device = UUID.randomUUID();
+        UUID viewer = ViewerFixture.insert(phone, false, owner.shopId);
+        for (List<String> known : Arrays.asList(null, List.<String>of(), List.of("owner", "salesperson", "Viewer", "boss"))) {
+            ViewerFixture.login(client, phone, ViewerFixture.PIN, device, known).statusCode(403)
+                    .body("error", equalTo("app_update_required")).body("size()", equalTo(1));
+            ViewerFixture.changePin(client, phone, ViewerFixture.PIN, ViewerFixture.NEW_PIN, device, known)
+                    .statusCode(403).body("error", equalTo("app_update_required"));
+        }
+        // A wrong PIN says nothing about the account, with or without the field.
+        ViewerFixture.login(client, phone, "111999", device, null).statusCode(401)
+                .body("error", equalTo("invalid_credentials")).body("size()", equalTo(1));
+        assertEquals("1", count("SELECT failed_attempts FROM app_user WHERE id = ?", viewer), "only the wrong PIN counts");
+        ViewerFixture.login(client, phone, ViewerFixture.PIN, device, null).statusCode(403);
+        assertEquals("0", count("SELECT count(*) FROM refresh_token WHERE user_id = ?", viewer), "no session");
+        assertEquals("0", count("SELECT count(*) FROM device WHERE id = ?", device), "no phone");
+        assertEquals("1", count("SELECT count(*) FROM auth_audit WHERE user_id = ?", viewer), "only the wrong PIN");
+
+        // The PIN is still the old one; an unknown name next to viewer is ignored.
+        ViewerFixture.login(client, phone, ViewerFixture.PIN, device, List.of("boss", "viewer")).statusCode(200)
+                .body("role", equalTo("viewer"));
+    }
+
+    @Test
+    void theUpdateComesBeforeThePinChangeAndNobodyElseIsAsked() {
+        AuthClient.Owner owner = client.newOwner();
+        String phone = AuthClient.newPhone();
+        ViewerFixture.insert(phone, true, owner.shopId);
+        ViewerFixture.login(client, phone, ViewerFixture.PIN, UUID.randomUUID(), null).statusCode(403)
+                .body("error", equalTo("app_update_required"));
+        for (List<String> known : Arrays.asList(null, List.of("boss"))) {
+            ViewerFixture.login(client, owner.phone, AuthClient.PIN, owner.deviceId, known).statusCode(200)
+                    .body("role", equalTo("owner"));
+        }
+    }
+
+    private String count(String sql, UUID id) throws SQLException {
+        try (Connection c = database.getConnection()) {
+            return Sql.one(c, sql, rs -> rs.getString(1), id);
         }
     }
 

@@ -6,7 +6,8 @@
     "phone": "+233244123456",
     "pin": "482913",
     "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
-    "deviceName": "Tecno Spark 10"
+    "deviceName": "Tecno Spark 10",
+    "knownRoles": ["owner", "salesperson", "viewer"]
   },
   "status": 401,
   "response": {

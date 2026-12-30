@@ -193,6 +193,7 @@ public class AuthService {
             User user = checkPin(c, phone, pin, deviceId, now);
             // After the PIN check, so a removed number cannot be found by trying numbers.
             Access access = access(c, user.id());
+            requireAppKnowsRole(access.role(), r.knownRoles());
             if (user.mustChangePin()) {
                 throw AuthFailure.pinChangeRequired(access.role());
             }
@@ -223,6 +224,7 @@ public class AuthService {
         try (HashGate.Permit permit = hashes.enter(); Connection c = dataSource.getConnection()) {
             User user = checkPin(c, phone, pin, deviceId, now);
             Access access = access(c, user.id());
+            requireAppKnowsRole(access.role(), r.knownRoles()); // before the PIN is changed
             requireUsableDevice(c, deviceId);
             setPinHash(c, user.id(), SecretHash.hash(newPin), false);
             revokeUserTokens(c, user.id(), now);
@@ -528,7 +530,13 @@ public class AuthService {
             Instant absoluteExpiresAt, Instant now, String recoveryCode) throws SQLException {
         // First, so a phone refused for want of a letter gets no token (the sign-in rolls back).
         // In the same transaction: a shop made before V20 gets its code at its next session reply.
-        List<AuthApi.Shop> shops = ShopCodes.withCodes(c, PhoneLetters.withLetters(c, access.shops(), deviceId, now));
+        // A viewer makes no receipt and no invoice, so his sign-in takes no letter and names none: null,
+        // also on a phone that has one from an owner or a salesperson, who keep it.
+        List<AuthApi.Shop> lettered = switch (access.role()) {
+            case OWNER, SALESPERSON -> PhoneLetters.withLetters(c, access.shops(), deviceId, now);
+            case VIEWER -> access.shops();
+        };
+        List<AuthApi.Shop> shops = ShopCodes.withCodes(c, lettered);
         Lifetime life = Lifetime.of(access.role());
         UUID family = familyId == null ? UUID.randomUUID() : familyId;
         Instant absolute = absoluteExpiresAt == null ? now.plus(life.absolute()) : absoluteExpiresAt;
@@ -1001,6 +1009,21 @@ public class AuthService {
         }
         succeeded(c, user);
         return user;
+    }
+
+    /**
+     * 403 {@code app_update_required} for a viewer whose app does not name the role in
+     * {@code knownRoles}: an app from before the role would show him another person's screens. Nobody
+     * else is asked. Call it only once the PIN is right, and before anything is changed.
+     */
+    private static void requireAppKnowsRole(Role role, List<String> knownRoles) {
+        boolean known = switch (role) {
+            case OWNER, SALESPERSON -> true;
+            case VIEWER -> knownRoles != null && knownRoles.contains(Role.VIEWER.claim());
+        };
+        if (!known) {
+            throw AuthFailure.appUpdateRequired();
+        }
     }
 
     /** Locks the user row, so attempts on one user are counted one at a time. */
