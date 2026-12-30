@@ -4,6 +4,7 @@ import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.everyItem;
+import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -38,7 +39,7 @@ class ViewerSignInTest {
                 .body("userId", equalTo(v.userId.toString()))
                 .body("shopIds", containsInAnyOrder(shop1, v.shop2.toString()))
                 .body("shops.role", everyItem(equalTo("viewer")))
-                .body("needsRecoveryCode", nullValue())
+                .body("needsRecoveryCode", equalTo(true)) // the fixture's PIN is no temp PIN, so no code yet
                 .body("recoveryCode", nullValue());
         client.refresh(v.refresh(), v.deviceId).statusCode(200)
                 .body("role", equalTo("viewer"))
@@ -170,6 +171,7 @@ class ViewerSignInTest {
                 .body("error", equalTo("pin_change_required")).body("role", equalTo("viewer"));
         ViewerFixture.changePin(client, phone, ViewerFixture.PIN, ViewerFixture.NEW_PIN, device,
                 ViewerFixture.KNOWN_ROLES).statusCode(200)
-                .body("role", equalTo("viewer")).body("recoveryCode", nullValue());
+                .body("role", equalTo("viewer")).body("recoveryCode", notNullValue())
+                .body("needsRecoveryCode", equalTo(false));
     }
 }

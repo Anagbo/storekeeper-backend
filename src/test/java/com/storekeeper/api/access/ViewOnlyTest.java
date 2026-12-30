@@ -39,7 +39,7 @@ class ViewOnlyTest {
             "POST /v1/auth/recover-owner-pin", "400 invalid_phone",
             "POST /v1/auth/refresh", "401 invalid_refresh",
             "POST /v1/auth/logout", "204 ",
-            "POST /v1/auth/new-recovery-code", "403 forbidden");
+            "POST /v1/auth/new-recovery-code", "400 invalid_pin");
 
     final UUID shop = UUID.randomUUID();
 

@@ -66,15 +66,21 @@ public class AuthResource {
         return auth.recoverOwnerPin(body);
     }
 
-    /** A signed-in owner makes a new recovery code; body {@code {pin}}. The old code stops working. */
+    /**
+     * A signed-in owner or viewer makes a new recovery code for their own account; body {@code {pin}}.
+     * The old code stops working. A salesperson has none: 403.
+     */
     @POST
     @Path("/new-recovery-code")
     @Authenticated
     public AuthApi.RecoveryCode newRecoveryCode(AuthApi.NewRecoveryCode body) {
-        Caller owner = callers.requireOwner();
+        Caller caller = switch (callers.current().role()) {
+            case OWNER, SALESPERSON -> callers.requireOwner();
+            case VIEWER -> callers.current();
+        };
         AuthApi.NewRecoveryCode r = required(body);
-        limits.attempt(ip(), auth.phoneOf(owner.userId()));
-        return auth.newRecoveryCode(owner.userId(), owner.deviceId(), r);
+        limits.attempt(ip(), auth.phoneOf(caller.userId()));
+        return auth.newRecoveryCode(caller.userId(), caller.deviceId(), r);
     }
 
     private String ip() {

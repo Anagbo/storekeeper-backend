@@ -25,7 +25,8 @@ public final class AuthApi {
     }
 
     /**
-     * {@code knownRoles} (optional, here and in {@link ChangePin}): the role names this app can show.
+     * {@code knownRoles} (optional, here, in {@link ChangePin} and in {@link RecoverOwnerPin}): the role
+     * names this app can show.
      * Read only for a viewer, whom an older app would take for someone else; names the server does
      * not know are ignored.
      */
@@ -44,8 +45,9 @@ public final class AuthApi {
         }
     }
 
+    /** For an owner and a viewer; the name is from before there were viewers. */
     public record RecoverOwnerPin(String phone, String recoveryCode, String newPin, String deviceId,
-            String deviceName) {
+            String deviceName, List<String> knownRoles) {
         @Override
         public String toString() {
             return "RecoverOwnerPin" + HIDDEN;

@@ -5,7 +5,6 @@ import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.hasItem;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -99,9 +98,8 @@ class ViewerAccountTest {
     }
 
     @Test
-    void aViewerHasNoRecoveryCodeAndSupportDoesNotResetHisPin() throws SQLException {
+    void theOwnersCodeIsNotHisAndSupportDoesNotResetHisPin() throws SQLException {
         ViewerFixture v = ViewerFixture.create(client);
-        assertFalse(v.session.containsKey("needsRecoveryCode"));
         client.recover(v.phone, (String) v.owner.session.get("recoveryCode"), ViewerFixture.NEW_PIN, v.deviceId)
                 .statusCode(401).body("error", equalTo("invalid_credentials"));
         try (Connection c = database.getConnection()) {

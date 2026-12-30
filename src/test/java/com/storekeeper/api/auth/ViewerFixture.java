@@ -99,4 +99,14 @@ final class ViewerFixture {
         }
         return client.post("/v1/auth/change-pin", body);
     }
+
+    static ValidatableResponse recover(AuthClient client, String phone, String code, String newPin, UUID deviceId,
+            List<String> knownRoles) {
+        Map<String, Object> body = new HashMap<>(Map.of("phone", phone, "recoveryCode", code, "newPin", newPin,
+                "deviceId", deviceId.toString(), "deviceName", "Nana's phone"));
+        if (knownRoles != null) {
+            body.put("knownRoles", knownRoles);
+        }
+        return client.post("/v1/auth/recover-owner-pin", body);
+    }
 }

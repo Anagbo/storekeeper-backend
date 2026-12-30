@@ -207,7 +207,8 @@ public class AuthService {
 
     /**
      * Changes the PIN (also a temp PIN) and signs in. Other sessions end. An owner who replaces a
-     * temp PIN from support and has no recovery code left gets a new one, returned once.
+     * temp PIN from support and has no recovery code left gets a new one, returned once; so does a
+     * viewer who replaces any temp PIN.
      */
     @Transactional(dontRollbackOn = AuthFailure.class)
     public Session changePin(AuthApi.ChangePin r) {
@@ -232,8 +233,16 @@ public class AuthService {
             AuthAudit.history(c, AuthAudit.PIN_CHANGED, user.id(), deviceId, now);
             LOG.infof("user %s changed their PIN", user.id());
             String newCode = null;
-            // Only an owner's temp PIN, which comes from support, whose reset cancelled the old code.
-            if (user.mustChangePin() && access.role() == Role.OWNER && !hasRecoveryCode(c, user.id())) {
+            // An owner's temp PIN comes from support, whose reset cancelled the old code. A viewer's comes
+            // from the owner of the account: the code he may have worked until now, so that a reset alone
+            // could not lock him out, and is replaced here.
+            boolean codeDue = user.mustChangePin() && switch (access.role()) {
+                case OWNER -> !hasRecoveryCode(c, user.id());
+                case VIEWER -> true;
+                case SALESPERSON -> false;
+            };
+            if (codeDue) {
+                cancelRecoveryCode(c, user.id(), now);
                 NewCode next = NewCode.make();
                 storeRecoveryCode(c, user.id(), next, now);
                 newCode = next.code();
@@ -244,7 +253,7 @@ public class AuthService {
         }
     }
 
-    /** Resets an owner's PIN with the one-time recovery code and issues a new code. */
+    /** Resets an owner's or a viewer's PIN with their one-time recovery code and issues a new code. */
     @Transactional(dontRollbackOn = AuthFailure.class)
     public Session recoverOwnerPin(AuthApi.RecoverOwnerPin r) {
         String phone = phone(r.phone());
@@ -271,21 +280,22 @@ public class AuthService {
             }
             Access access = access(c, user.id());
             boolean mayRecover = switch (access.role()) {
-                case OWNER -> true;
-                case SALESPERSON, VIEWER -> false; // neither is given a recovery code
+                case OWNER, VIEWER -> true;
+                case SALESPERSON -> false; // is given no recovery code
             };
             if (!mayRecover) {
                 throw AuthFailure.invalidCredentials();
             }
+            requireAppKnowsRole(access.role(), r.knownRoles()); // before the code is used up
             requireUsableDevice(c, user.id(), deviceId);
-            Sql.update(c, "UPDATE recovery_code SET used_at = ? WHERE user_id = ? AND used_at IS NULL", now, user.id());
+            cancelRecoveryCode(c, user.id(), now);
             setPinHash(c, user.id(), SecretHash.hash(newPin), false);
             revokeUserTokens(c, user.id(), now);
             NewCode next = NewCode.make();
             storeRecoveryCode(c, user.id(), next, now);
             attachDevice(c, user.id(), deviceId, deviceName, now);
             AuthAudit.history(c, AuthAudit.PIN_RECOVERED, user.id(), deviceId, now);
-            LOG.infof("owner %s reset their PIN with a recovery code", user.id());
+            LOG.infof("user %s reset their PIN with a recovery code", user.id());
             return issue(c, user.id(), access, deviceId, null, null, now, next.code());
         } catch (SQLException e) {
             throw new IllegalStateException("recover failed", e);
@@ -307,7 +317,7 @@ public class AuthService {
     }
 
     /**
-     * A signed-in owner replaces their recovery code, proving it with the current PIN
+     * A signed-in owner or viewer replaces their recovery code, proving it with the current PIN
      * (same lockout as sign-in). The old code stops working; the new one is returned once.
      * An {@code auth_audit} row is written in the same transaction; {@code deviceId} (from the
      * access token) may be null.
@@ -332,15 +342,16 @@ public class AuthService {
             if (user.mustChangePin()) {
                 throw new AuthFailure(403, "pin_change_required");
             }
-            if (!hasRole(c, user.id(), Role.OWNER)) {
-                throw new AuthFailure(403, "owner_only");
+            if (!hasRole(c, user.id(), Role.OWNER) && !hasRole(c, user.id(), Role.VIEWER)) {
+                AuthFailure removal = AccessReasons.removal(c, user.id()); // the PIN was right
+                throw removal != null ? removal : new AuthFailure(403, "owner_only");
             }
-            int replaced = Sql.update(c, "UPDATE recovery_code SET used_at = ? WHERE user_id = ? AND used_at IS NULL",
-                    now, user.id());
+            int replaced = cancelRecoveryCode(c, user.id(), now);
             storeRecoveryCode(c, user.id(), next, now);
+            // For a viewer the row has no shop: it is about their account, not about a shop of theirs.
             AuthAudit.record(c, AuthAudit.OWNER_NEW_RECOVERY_CODE, AuthAudit.firstOwnedShop(c, user.id()),
                     user.id(), deviceId, now);
-            LOG.infof("owner %s made a new recovery code (%s)", user.id(),
+            LOG.infof("user %s made a new recovery code (%s)", user.id(),
                     replaced == 0 ? "had none" : "old code invalidated");
             return new AuthApi.RecoveryCode(next.code());
         } catch (SQLException e) {
@@ -550,8 +561,8 @@ public class AuthService {
                 tokenId, userId, deviceId, family, SecretHash.tokenHash(raw), now, expires, absolute);
         AccessTokens.Signed jwt = accessTokens.sign(userId, access.role(), access.shopIds(), deviceId);
         Boolean needsCode = switch (access.role()) {
-            case OWNER -> recoveryCode == null && !hasRecoveryCode(c, userId);
-            case SALESPERSON, VIEWER -> null;
+            case OWNER, VIEWER -> recoveryCode == null && !hasRecoveryCode(c, userId);
+            case SALESPERSON -> null;
         };
         String name = Sql.one(c, "SELECT name FROM app_user WHERE id = ?", rs -> rs.getString(1), userId);
         Plan plan = Plans.forUser(c, userId);
@@ -1241,6 +1252,11 @@ public class AuthService {
     /** Whether the user has a recovery code that was not used or cancelled. */
     private static boolean hasRecoveryCode(Connection c, UUID userId) throws SQLException {
         return Sql.one(c, "SELECT 1 FROM recovery_code WHERE user_id = ? AND used_at IS NULL", rs -> 1, userId) != null;
+    }
+
+    /** The code the user has, if any, stops working; returns how many that were (0 or 1). */
+    static int cancelRecoveryCode(Connection c, UUID userId, Instant now) throws SQLException {
+        return Sql.update(c, "UPDATE recovery_code SET used_at = ? WHERE user_id = ? AND used_at IS NULL", now, userId);
     }
 
     private static void storeRecoveryCode(Connection c, UUID userId, NewCode code, Instant now) throws SQLException {
