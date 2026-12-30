@@ -124,6 +124,55 @@ class ViewerPullTest {
         }
     }
 
+    /** What was paid for one is a cost: out of an expense's lines, while a sale's lines keep the selling price. */
+    @Test
+    void withTheSwitchOffTheLinesOfAnExpenseHaveNoPrice() {
+        String lines = """
+                [{"productId":"%s","name":"Milo 400g","quantityMilli":5000,"unit":"piece","unitPricePesewas":900,\
+                "total_amount":4500,"cost_at_sale_pesewas":900},\
+                {"productId":null,"name":"Transport","unit_price_pesewas":300,"totalAmount":300}]"""
+                .formatted(UUID.randomUUID());
+        ObjectNode expense = Fixtures.record("events/transaction.json", shop1).put("actorId", owner.toString());
+        ((ObjectNode) expense.get("payload")).put("type", "expense").put("amountPesewas", 4800)
+                .put("total_amount", 4800).put("items_json", lines);
+        ObjectNode sale = Fixtures.record("events/transaction.json", shop1).put("actorId", owner.toString());
+        JsonNode r = SalespersonPullTest.push(ownerToken,
+                Fixtures.batch(shop1, device, List.of(expense, sale), List.of()));
+        assertEquals(0, r.get("rejected").size(), r.toString());
+        JsonNode theirs = pull(ownerToken, shop1);
+        assertEquals(lines, theirs.at("/events/0/payload/items_json").asText(), "the owner gets it as sent");
+        assertEquals(theirs, pull(viewerToken, shop1), "and so does the viewer with the switch on");
+
+        seesProfit(false);
+        JsonNode his = pull(viewerToken, shop1);
+        JsonNode paid = his.at("/events/0/payload");
+        JsonNode left = SalespersonPullTest.json(lines);
+        ((ObjectNode) left.get(0)).remove(List.of("unitPricePesewas", "total_amount", "cost_at_sale_pesewas"));
+        ((ObjectNode) left.get(1)).remove(List.of("unit_price_pesewas", "totalAmount"));
+        assertEquals(left, SalespersonPullTest.json(paid.get("items_json").asText()), "name and quantity stay");
+        assertEquals(4800, paid.get("amountPesewas").asInt(), "money spent stays complete");
+        assertEquals(4800, paid.get("total_amount").asInt());
+        JsonNode sold = SalespersonPullTest.json(his.at("/events/1/payload/items_json").asText());
+        assertEquals(1200, sold.at("/0/unitPricePesewas").asInt(), "the selling price");
+        assertEquals(2400, sold.at("/0/total_amount").asInt());
+        assertFalse(sold.get(0).has("cost_at_sale_pesewas"));
+
+        assertEquals(theirs, pull(ownerToken, shop1), "what is stored did not change");
+        seesProfit(true);
+        assertEquals(theirs, pull(viewerToken, shop1));
+    }
+
+    /** A push refuses such lines; should one be stored all the same, the expense comes without its lines. */
+    @Test
+    void theLinesOfAnExpenseThatCannotBeReadAreLeftOutWhole() {
+        for (String unreadable : List.of("[{\"unitPricePesewas\":900", "{\"unitPricePesewas\":900}")) {
+            ObjectNode payload = Fixtures.JSON.createObjectNode().put("type", "expense").put("amountPesewas", 900)
+                    .put("items_json", unreadable);
+            OwnerOnly.hideInEvent(OwnerOnly.Sight.of(Role.VIEWER, false), "transaction", payload);
+            assertEquals("{\"type\":\"expense\",\"amountPesewas\":900}", payload.toString());
+        }
+    }
+
     /** The same token all along: the database is asked at every pull. What was hidden does not follow later. */
     @Test
     void theSwitchCountsFromTheNextPullAndIsNotCaughtUp() {

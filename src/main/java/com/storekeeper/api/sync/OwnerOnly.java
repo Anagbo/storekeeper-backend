@@ -27,8 +27,9 @@ import java.util.Set;
  *       things, as a whole.</li>
  * </ul>
  *
- * <p>A viewer receives all of it but the payout number and network, and the costs (the first three)
- * only while the owner lets them see profit: {@link Sight}.
+ * <p>A viewer receives all of it but the payout number and network, and the costs (the first three, and
+ * the prices in an expense's lines, {@link #EXPENSE_LINE_COSTS}) only while the owner lets them see
+ * profit: {@link Sight}.
  *
  * <p>A salesperson's own sale lines therefore come back without cost. The owner pulls them with
  * the item cost the server held when it first received the sale ({@link SaleCostStamp}); a line
@@ -58,6 +59,14 @@ public final class OwnerOnly {
     /** Keys removed from every line inside {@link #ITEMS_JSON}, per event type. All of them are costs. */
     public static final Map<String, Set<String>> LINE_FIELDS = Map.of(
             "transaction", Set.of("cost_at_sale_pesewas"));
+
+    /**
+     * The same for the lines of an {@code expense}: there the price for one and the line's total are what
+     * the shop paid, so they are costs too. In a sale's lines they are the selling price. Only for hiding
+     * on pull (a viewer whose switch is off; a salesperson gets no expense at all): what may be pushed is
+     * {@link #LINE_FIELDS}. The expense's own total is no cost: money spent stays complete.
+     */
+    static final Set<String> EXPENSE_LINE_COSTS = Set.of("cost_at_sale_pesewas", "unitPricePesewas", "total_amount");
 
     /** Thing kinds a salesperson never receives. */
     public static final Set<String> THING_KINDS = Set.of("supplier");
@@ -209,10 +218,16 @@ public final class OwnerOnly {
         }
     }
 
+    /** What is taken out of the lines of this event for someone who sees no costs. */
+    private static Set<String> hiddenLineFields(String type, JsonNode payload) {
+        return type.equals("transaction") && payload.path("type").asText().equals("expense")
+                ? EXPENSE_LINE_COSTS : LINE_FIELDS.getOrDefault(type, Set.of());
+    }
+
     /** Removes owner-only fields from an event payload, in place, including inside {@code items_json}. */
     public static void hideEventFields(String type, ObjectNode payload) {
         payload.remove(keysOf(EVENT_FIELDS.getOrDefault(type, Set.of()), payload));
-        Set<String> lineFields = LINE_FIELDS.getOrDefault(type, Set.of());
+        Set<String> lineFields = hiddenLineFields(type, payload);
         JsonNode items = payload.get(ITEMS_JSON);
         if (lineFields.isEmpty() || items == null || items.isNull()) {
             return;
