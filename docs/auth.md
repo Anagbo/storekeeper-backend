@@ -63,6 +63,7 @@ errors are `{"error": "<code>"}`; times are epoch milliseconds.
 | `POST /viewers/{id}/reset-pin` | owner, `manage_viewers` | `{tempPin}`; ends the viewer's sessions |
 | `POST /viewers/{id}/remove` | owner, any plan | no body; ends the viewer's access and sessions at once |
 | `GET /viewer-events` | viewer: their own; owner: those of their viewers; any plan | `{id, viewerId, viewerName, kind, byName, at}`, newest first, the last 200 |
+| `GET /shops/{shopId}/changes?after=&limit=` | owner or viewer of the shop, `view_changes` | who changed which price or cost and when, oldest first: `{changes, next, hasMore}`; no `cost` rows for a viewer whose switch is off (contract/README.md, "Price and cost changes") |
 | `GET /devices` | owner | devices with a user of the owner's shops: `{id, name, registeredAt, lastSeenAt, revokedAt, signedInUserId, users: [{userId, userName, role, lastLoginAt}]}` |
 | `POST /devices/{id}/revoke` | owner | ends the sessions of the owner's shops' users on it; returns `{endedSessionsFor: [userIds], deviceBlocked}`; `deviceBlocked` is `false` while a user of another shop is linked; `404` if no user of the owner's shops is on it |
 | `POST /devices/{id}/remove` | owner, any plan | no body, `204`; revoke plus: blocked for good (`owner_removed`), off `GET /devices`, not shared, sellers flagged; idempotent; `409 device_in_other_shops` when someone outside the owner's shops is on it |
@@ -107,7 +108,7 @@ Codes the client must handle:
 | `forbidden` | 403 | the token is valid but its role or shops do not allow the call: a salesperson token on an owner endpoint, or a `shopId` (path, query or push body) not in the token. Sync sends the access reasons above instead when one applies (`contract/README.md`, "Why access was lost") |
 | `owner_only` | 403 | the token says owner but the database no longer does. Treat it like `forbidden` |
 | `not_found` | 404 | reset-pin, staff remove and move: the user is not a salesperson of that shop; revoke: no user of the owner's shops is on that device; shared phone: no salesperson of the shop on that phone, or the person is not on its seller list; viewer switch, reset-pin and remove: not a viewer of this owner now |
-| `not_in_plan` | 403 | shop add: the owner's plan lacks `manage_shops` (`manage_staff` is never removed by a plan, so staff add and the shared-phone owner endpoints never give it); viewer add, list, switch and reset-pin: it lacks `manage_viewers` |
+| `not_in_plan` | 403 | shop add: the owner's plan lacks `manage_shops` (`manage_staff` is never removed by a plan, so staff add and the shared-phone owner endpoints never give it); viewer add, list, switch and reset-pin: it lacks `manage_viewers`; a shop's changes: it lacks `view_changes` |
 | `limit_reached` | 403 | staff add (new or again): `max_salespersons` reached; shop add: `max_shops` reached; viewer add (new or again): the owner has 5, on any plan |
 | `not_shared` | 403 | a seller PIN change from a phone that is not switched to shared |
 | `device_in_other_shops` | 409 | remove a phone: someone outside the owner's shops also signed in on it; nothing changed (revoke still works) |
@@ -133,6 +134,7 @@ Codes the client must handle:
 | refresh with a stored token that cannot be used | `removed_from_shop`, `device_revoked`, else `invalid_refresh` |
 | login, change-pin, recover-owner-pin | `device_revoked` for a blocked `deviceId`; `removed_from_shop` after a correct PIN (login, change-pin) or a viewer's correct recovery code |
 | `GET /v1/viewer-events` by a viewer | `removed_from_shop`, `device_revoked` |
+| `GET /v1/shops/{shopId}/changes` | `removed_from_shop`, `device_revoked` |
 
 The phone's own seller endpoints (`/v1/device/sellers...`) give no reason, only `403 forbidden`.
 
@@ -156,6 +158,7 @@ The phone's own seller endpoints (`/v1/device/sellers...`) give no reason, only 
 | `deviceId` | string | always | as sent |
 | `recoveryCode` | string | register-shop and recover-owner-pin; change-pin only for an owner replacing a temp PIN from support with no code left, and for a viewer replacing any temp PIN | `XXXX-XXXX-XXXX`; show once. Absent (not null) elsewhere |
 | `needsRecoveryCode` | boolean | owner and viewer | `true` when they have no usable code. Absent (not null) for a salesperson |
+| `profitSwitchAt` | integer | viewer | epoch ms: when the owner's switch for costs and profit last changed, else when the viewer was added. Another value than before: load the shops anew (contract/README.md, "The switch"). Absent (not null) for an owner and a salesperson |
 
 ### Capabilities, plans and limits
 
@@ -434,6 +437,9 @@ none). It is written in the same transaction as what it records.
   scheduled job, so on a quiet server a row can stay longer than the table says.
 - What an owner does with a viewer is kept apart, in `viewer_event` (V29), and never deleted: the
   viewer and the owner read it (`GET /v1/viewer-events`). It holds their names as they were then.
+- Who changed a price or a cost, and who deleted an item or a customer, is in `thing_change` (V30),
+  written with the push that did it and never deleted. It holds the names of the person, the item, the
+  level and the customer as they were then, and no phone number.
 
 ## Risks for the pilot
 

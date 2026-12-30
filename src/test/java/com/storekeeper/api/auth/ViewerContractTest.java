@@ -4,6 +4,7 @@ import static com.storekeeper.api.auth.AuthContractTest.JSON;
 import static com.storekeeper.api.auth.AuthContractTest.check;
 import static com.storekeeper.api.auth.AuthContractTest.load;
 import static com.storekeeper.api.auth.AuthContractTest.request;
+import static org.hamcrest.Matchers.equalTo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -11,6 +12,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.quarkus.test.junit.QuarkusTest;
 import io.restassured.response.Response;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -68,6 +72,63 @@ class ViewerContractTest {
         ObjectNode f = load("viewer-events.json");
         check(f, contract.call(f, v.access(), null, Map.of()));
         check(f, contract.call(f, v.ownerAccess, null, Map.of()));
+    }
+
+    /** The same five changes as in the fixture, in its order, so each kind has its own nulls and no others. */
+    @Test
+    void changes() {
+        ViewerFixture v = ViewerFixture.create(client);
+        String item = UUID.randomUUID().toString();
+        String level = UUID.randomUUID().toString();
+        String price = UUID.randomUUID().toString();
+        String customer = UUID.randomUUID().toString();
+        push(v, change("priceLevel", level, 0, Map.of("name", "Wholesale")),
+                change("product", item, 0, Map.of("name", "Milo 400g", "defaultPricePesewas", 1200)),
+                change("itemPrice", price, 0, Map.of("productId", item, "priceLevelId", level, "pricePesewas", 1100)),
+                change("customer", customer, 0, Map.of("name", "Kojo Asante", "phone", "0241234567")));
+        push(v, change("product", item, 1, Map.of("defaultPricePesewas", 1300, "cost_price_pesewas", 900)));
+        push(v, change("itemPrice", price, 2, Map.of("pricePesewas", 1000)));
+        push(v, change("customer", customer, 3, Map.of("deletedAt", CHANGED_AT)));
+        push(v, change("customer", customer, 4, Collections.singletonMap("deletedAt", null)));
+
+        ObjectNode f = load("changes.json");
+        for (String token : List.of(v.access(), v.ownerAccess)) {
+            Response res = contract.call(f, token, null, Map.of("shopId", v.owner.shopId.toString(), "after", "0"));
+            assertEquals(200, res.statusCode(), res.asString());
+            JsonNode page = JSON.valueToTree(res.jsonPath().getMap(""));
+            assertEquals(AuthContractTest.names(f.get("response")), AuthContractTest.names(page));
+            JsonNode expected = f.at("/response/changes");
+            JsonNode actual = page.get("changes");
+            assertEquals(expected.size(), actual.size(), actual.toString());
+            for (int i = 0; i < expected.size(); i++) {
+                AuthContractTest.sameShape(expected.get(i), actual.get(i), "change " + i);
+                for (String same : List.of("kind", "thing", "name", "levelName", "old", "new")) {
+                    assertEquals(expected.get(i).get(same), actual.get(i).get(same), same + " of change " + i);
+                }
+            }
+        }
+    }
+
+    private static final long CHANGED_AT = 1796022000000L;
+
+    private static Map<String, Object> change(String kind, String id, int later, Map<String, ?> changes) {
+        return Map.of("kind", kind, "id", id, "at", CHANGED_AT + later, "changes", changes);
+    }
+
+    @SafeVarargs
+    private static void push(ViewerFixture v, Map<String, Object>... things) {
+        String shop = v.owner.shopId.toString();
+        String device = v.owner.deviceId.toString();
+        List<Map<String, Object>> sent = Arrays.stream(things).map(t -> {
+            Map<String, Object> all = new HashMap<>(t);
+            all.put("shopId", shop);
+            all.put("deviceId", device);
+            return all;
+        }).toList();
+        JsonNode body = JSON.valueToTree(Map.of("deviceId", device, "batchId", UUID.randomUUID().toString(),
+                "shopId", shop, "events", List.of(), "things", sent));
+        ViewersTest.owner(v.ownerAccess).body(body.toString()).post("/v1/sync/push").then().statusCode(200)
+                .body("rejected.size()", equalTo(0));
     }
 
     /** The first sign-in and then a recovery with the code it gave. */

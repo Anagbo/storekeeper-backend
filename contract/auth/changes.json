@@ -1,0 +1,18 @@
+{
+  "method": "GET",
+  "path": "/v1/shops/{shopId}/changes?after={after}&limit=500",
+  "bearer": "viewer",
+  "request": null,
+  "status": 200,
+  "response": {
+    "changes": [
+      { "n": 1041, "kind": "price", "thing": "item", "thingId": "0193a8c0-0000-7000-8000-000000000201", "name": "Milo 400g", "levelName": null, "old": 1200, "new": 1300, "byId": "5f0c2d7e-8a41-4b6e-9c3a-1e2f4d6b8a90", "byName": "Ama Mensah", "at": 1798635600000, "receivedAt": 1798635604210 },
+      { "n": 1042, "kind": "cost", "thing": "item", "thingId": "0193a8c0-0000-7000-8000-000000000201", "name": "Milo 400g", "levelName": null, "old": null, "new": 900, "byId": "5f0c2d7e-8a41-4b6e-9c3a-1e2f4d6b8a90", "byName": "Ama Mensah", "at": 1798635600000, "receivedAt": 1798635604210 },
+      { "n": 1047, "kind": "level_price", "thing": "item", "thingId": "0193a8c0-0000-7000-8000-000000000201", "name": "Milo 400g", "levelName": "Wholesale", "old": 1100, "new": 1000, "byId": "5f0c2d7e-8a41-4b6e-9c3a-1e2f4d6b8a90", "byName": "Ama Mensah", "at": 1798637400000, "receivedAt": 1798641002875 },
+      { "n": 1048, "kind": "deleted", "thing": "customer", "thingId": "0193a8c0-0000-7000-8000-000000000301", "name": "Kojo Asante", "levelName": null, "old": null, "new": null, "byId": "5f0c2d7e-8a41-4b6e-9c3a-1e2f4d6b8a90", "byName": "Ama Mensah", "at": 1798639200000, "receivedAt": 1798641002875 },
+      { "n": 1053, "kind": "restored", "thing": "customer", "thingId": "0193a8c0-0000-7000-8000-000000000301", "name": "Kojo Asante", "levelName": null, "old": null, "new": null, "byId": "5f0c2d7e-8a41-4b6e-9c3a-1e2f4d6b8a90", "byName": "Ama Mensah", "at": 1798641600000, "receivedAt": 1798641601330 }
+    ],
+    "next": 1053,
+    "hasMore": false
+  }
+}

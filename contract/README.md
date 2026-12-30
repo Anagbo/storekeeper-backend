@@ -80,6 +80,8 @@ ones before pushing.
 38. **The owner decides whether a viewer sees costs and profit.** The server leaves the costs out of pull. See "The switch" below.
 39. **Nothing is done to a viewer in silence.** Everything the owner does with them is kept and they can read it, and when they are out they hear who did it and when. See "What was done is kept" below.
 40. **A viewer has their own recovery code,** which the owner of the account never sees. See "A viewer's recovery code" below.
+41. **Price and cost changes are kept,** with the old value, the new value, who and when, from this version on. `GET /v1/shops/{shopId}/changes`, for the owner and viewers of the shop. See "Price and cost changes" below.
+42. **`profitSwitchAt`** in a viewer's session reply says when the switch last changed. See "The switch" below.
 
 ## Owner (view only)
 The role `viewer` is for the real owner of a business whose shops someone else runs in the app. In the app it is called "Owner (view only)". For owners and salespersons nothing changes. The owner of the account adds and removes viewers (see "The owner's calls" below).
@@ -97,6 +99,7 @@ The role `viewer` is for the real owner of a business whose shops someone else r
 | `phoneLetter` | `null`, see "Invoice number" |
 | the owner's calls about viewers (`/v1/viewers…`) | `GET` is `403 forbidden`, the others are `403 view_only` |
 | `GET /v1/viewer-events` | their own events |
+| `GET /v1/shops/{shopId}/changes` | yes, with `view_changes`; without the `cost` rows when the owner's switch is off |
 | recovery code | their own, as an owner has one (see "A viewer's recovery code") |
 
 **`view_only`** (`auth/errors/view_only.json`): any request with a viewer's token that is not a read (`GET`, `HEAD`, `OPTIONS`) is `403 {"error": "view_only"}`, whatever the endpoint and before the body is looked at, so a push is refused whole and not record by record. The client does not retry it, does not sign out, and never queues a record for a viewer. Six calls about their own account are open to them: `login`, `change-pin`, `refresh`, `logout`, `recover-owner-pin` and `new-recovery-code`. `register-shop` is not. Only `new-recovery-code` needs the access token; send none on the other five. A live one does no harm there, but an expired one is `401 unauthorized` before the call is looked at, for every role, also on `refresh` (the refresh token is not used up by it).
@@ -160,6 +163,23 @@ With it off:
 
 **Told when they are out.** For a viewer `removed_from_shop` also has `removedByName` and `removedAt` (`auth/errors/removed_from_shop_viewer.json`), and `device_revoked` also has `byName` and `at` (`auth/errors/device_revoked_viewer.json`): on sync, on refresh, on `GET /v1/viewer-events`, and at sign-in after the right PIN or recovery code. A wrong PIN never tells anything. `device_revoked` comes without the two when the phone was blocked by another owner, or before the server kept who did it, so treat them as optional. For owners and salespersons both answers are what they were.
 
+### Price and cost changes: `GET /v1/shops/{shopId}/changes?after=0&limit=500`
+`auth/changes.json`: `{ changes: [{ n, kind, thing, thingId, name, levelName, old, new, byId, byName, at, receivedAt }], next, hasMore }`, oldest first. For the owner and the viewers of the shop, with `view_changes`: without it in the plan `403 not_in_plan`. A salesperson, or another shop, is `403 forbidden`. No call changes or deletes a row. Nothing is known from before the server had this (migration V30).
+
+| `kind` | `thing` | `old` and `new` (pesewas) |
+|---|---|---|
+| `price` | `item` | the item's own price (`defaultPricePesewas`); null: it had none |
+| `cost` | `item` | the item's cost, in any spelling; null: not set |
+| `level_price` | `item` | the item's price at the level `levelName`; null: none there, so the item's own price counts. `thingId` is the item, not the `itemPrice` record |
+| `deleted`, `restored` | `item` or `customer` | both null |
+
+- **Paging:** `after` is 0 the first time, then the `next` of the answer before; go on while `hasMore` is true. `limit` is at most 500. An empty page can have a higher `next`, as in a pull. `next` is not the pull cursor: keep the two apart, both per shop.
+- **The switch off:** a viewer gets no `cost` row at all, and `next` moves on past them. It is read at every call. When it is on again (another `profitSwitchAt`), read the changes anew from `after=0`.
+- **Who:** `byId` and `byName` are the account signed in on the phone that sent the change, never a seller chosen on a shared phone: the seller is on sales only. `name`, `levelName` and `byName` are the names at that time, and `name` can be null.
+- **When:** `at` is the time on the phone, `receivedAt` the time the server got it. A phone that was offline sends later, so rows are in the order they arrived, not of `at`.
+- **One row for each change of the stored value.** No row for: a new item and the level prices that come in the same push; a value that is the same, or that loses against a newer one; a repeated push; a restore push; names, stock, settings, customer levels and archived levels. Show an unknown `kind` as "changed", never fail on it.
+- No customer's phone number is in it, only the name.
+
 ### A viewer's recovery code
 Their own, as an owner has one, with the same fields and limits. The owner of the account never sees it and is not needed for it.
 - `change-pin` from a temp PIN always gives one, the first time and after every reset by the owner: `recoveryCode`, shown once (`auth/change-pin-viewer.json`). Until then the code they had before a reset still works.
@@ -167,9 +187,9 @@ Their own, as an owner has one, with the same fields and limits. The owner of th
 - A removed viewer cannot use it: the right code is `403 removed_from_shop`. After being added again they get a new one, and the old one does not work.
 - Support does not reset a viewer's PIN: the owner does.
 
-**Asked by the app only:** `view_all_shops`, `view_changes` and `upload_stock`. The server never refuses anything for want of them. For `upload_stock` it cannot: a record from an uploaded stock list looks like any other `product` or `stockEvent`, so the app alone decides who may upload, and the server checks only what such a record always needs (`edit_items`, `count_stock`, `set_costs`).
+**Asked by the app only:** `view_all_shops` and `upload_stock`. The server never refuses anything for want of them. (`view_changes` is asked by the server for `GET /v1/shops/{shopId}/changes`, and by the app for the rest it shows: pull is not limited by it.) For `upload_stock` it cannot: a record from an uploaded stock list looks like any other `product` or `stockEvent`, so the app alone decides who may upload, and the server checks only what such a record always needs (`edit_items`, `count_stock`, `set_costs`).
 
-**Order of going live.** (1) The server with this change and its migration. (2) Wait until no instance of the old revision runs. (3) The app that knows the role and sends `knownRoles`. (4) Only then the first viewer. The old revision runs on the new database as long as no viewer exists; it does not know the role, so once there is one, do not go back to it. The same holds for the calls about viewers (migrations V28 and V29, which only add): the revision before them runs on the new database, but it does not know the switch (it would send costs to a viewer who may not see them), gives a shop added meanwhile no viewers and keeps no events.
+**Order of going live.** (1) The server with this change and its migration. (2) Wait until no instance of the old revision runs. (3) The app that knows the role and sends `knownRoles`. (4) Only then the first viewer. The old revision runs on the new database as long as no viewer exists; it does not know the role, so once there is one, do not go back to it. The same holds for the calls about viewers (migrations V28 and V29, which only add): the revision before them runs on the new database, but it does not know the switch (it would send costs to a viewer who may not see them), gives a shop added meanwhile no viewers and keeps no events. V30 (`thing_change`) only adds a table: the revision before it runs on the new database, but a price or cost changed through it is not kept, and its session replies have no `profitSwitchAt`.
 
 ## Price levels
 Every shop has exactly one base level, made by the server with the shop (and for every older shop). Its price is the item's own price (`defaultPricePesewas`), its `name` is `null` (the app shows its own word), and it is never renamed, archived or deleted. Its id is made from the shop's id, so a shop registered again after a wipe gets the same one; read it from the pull, never work it out. The server never computes a price: it stores what the app sends and checks the rules here. A record that breaks one is `invalid`, and the rest of the batch is stored.
@@ -334,6 +354,7 @@ and a sign-in on `…d1` answers `403 {"error": "device_revoked"}`. Each item ke
 - `limits`: object of the plan's limits that are set, such as `{"max_shops": 1}`; `{}` for `pilot`.
 - `planCapabilities`: list of names the shop owner's plan allows, before the role is applied, in the order above (all 31 for `pilot`). The same for a viewer.
 - `planId`: the plan of the owner, such as `"pilot"`.
+- `profitSwitchAt`: only for a viewer, absent for everyone else (see "The switch").
 
 `capabilities` and `planCapabilities` answer two questions. `capabilities`: may this person do it (role AND plan)? `planCapabilities`: does the shop's plan allow it at all? It is the same list for the owner and every salesperson of the shop, so a salesperson's phone can tell whether to show the shop's look, although no salesperson has `choose_palette` or `choose_export_look`. Never use it to decide what the person may do.
 
@@ -413,6 +434,7 @@ After a server wipe (decision 16) the owner's phone holds records of every actor
 - **Skipped in a restore only:** `actorId` may be any well-formed UUID, not only the signed-in user's (a thing change's too); `soldBy` is not checked against any seller list; the plan is not checked (`set_costs` included), because the records were made legitimately before the wipe.
 - **Unchanged:** batch size and byte limits, times (`future_time`, before 2020), money, `items_json` and quantities, signatures, the record shop, the conflict rule (same id with different content is `conflict` and the stored record stays), per-field merge of things, device-only and cache fields. A repeat with identical content is accepted again, from the same or another phone: each id is stored once, and pull returns each once, in seq order.
 - **Records keep their original `actorId`** (and `deviceId`, `soldBy`). The server never rewrites them to the owner.
+- **No price or cost changes are kept from a restore** (see "Price and cost changes"), also when it changes a stored price: the records are from before the wipe. The changes the server had kept are gone with the wipe.
 - Each restore call that is not refused as a whole writes one row to the server's audit table (`OWNER_RESTORE_PUSH`: shop, owner, the device of the token, time, and how many records were received, accepted and refused). No record contents. A refused call writes none.
 
 ### What a salesperson may push
