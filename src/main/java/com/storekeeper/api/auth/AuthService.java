@@ -45,9 +45,10 @@ public class AuthService {
     /** How long a refresh token family lives: idle (sliding) and absolute. */
     public record Lifetime(Duration idle, Duration absolute) {
         public static Lifetime of(Role role) {
-            return role == Role.OWNER
-                    ? new Lifetime(Duration.ofDays(30), Duration.ofDays(180))
-                    : new Lifetime(Duration.ofDays(14), Duration.ofDays(90));
+            return switch (role) {
+                case OWNER, VIEWER -> new Lifetime(Duration.ofDays(30), Duration.ofDays(180));
+                case SALESPERSON -> new Lifetime(Duration.ofDays(14), Duration.ofDays(90));
+            };
         }
     }
 
@@ -267,7 +268,11 @@ public class AuthService {
                 throw AuthFailure.invalidCredentials();
             }
             Access access = access(c, user.id());
-            if (access.role() != Role.OWNER) {
+            boolean mayRecover = switch (access.role()) {
+                case OWNER -> true;
+                case SALESPERSON, VIEWER -> false; // neither is given a recovery code
+            };
+            if (!mayRecover) {
                 throw AuthFailure.invalidCredentials();
             }
             requireUsableDevice(c, deviceId);
@@ -536,8 +541,10 @@ public class AuthService {
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                 tokenId, userId, deviceId, family, SecretHash.tokenHash(raw), now, expires, absolute);
         AccessTokens.Signed jwt = accessTokens.sign(userId, access.role(), access.shopIds(), deviceId);
-        Boolean needsCode = access.role() != Role.OWNER ? null
-                : recoveryCode == null && !hasRecoveryCode(c, userId);
+        Boolean needsCode = switch (access.role()) {
+            case OWNER -> recoveryCode == null && !hasRecoveryCode(c, userId);
+            case SALESPERSON, VIEWER -> null;
+        };
         String name = Sql.one(c, "SELECT name FROM app_user WHERE id = ?", rs -> rs.getString(1), userId);
         Plan plan = Plans.forUser(c, userId);
         return new Session(jwt.token(), jwt.expiresAt().toEpochMilli(), raw, expires.toEpochMilli(),
@@ -692,7 +699,10 @@ public class AuthService {
         }
     }
 
-    /** The users of one shop, owner first, each with the devices they signed in on. */
+    /**
+     * The owner and the salespersons of one shop, owner first, each with the devices they signed in
+     * on. A viewer is not staff and not listed: an older app does not know the role.
+     */
     @Transactional
     public List<AuthApi.Staff> staff(UUID ownerId, UUID shopId) {
         try (Connection c = dataSource.getConnection()) {
@@ -706,7 +716,7 @@ public class AuthService {
                     JOIN app_user u ON u.id = m.user_id
                     LEFT JOIN device_user du ON du.user_id = u.id
                     LEFT JOIN device d ON d.id = du.device_id
-                    WHERE m.shop_id = ?
+                    WHERE m.shop_id = ? AND m.role IN ('owner', 'salesperson')
                     ORDER BY m.role, u.name, u.id, du.last_login_at DESC""",
                     rs -> new Row(new AuthApi.Staff(rs.getString("id"), rs.getString("name"), rs.getString("phone"),
                             rs.getString("role"), new ArrayList<>()),
@@ -828,9 +838,7 @@ public class AuthService {
                                               AND sm.role = 'salesperson'
                             WHERE s.device_id = d.id AND s.removed_at IS NULL AND s.shop_id IN (""" + OWNERS_SHOPS + """
                            )) AS seller_count,
-                           du.user_id, u.name AS user_name, du.last_login_at,
-                           CASE WHEN EXISTS (SELECT 1 FROM membership m WHERE m.user_id = du.user_id AND m.role = 'owner')
-                                THEN 'owner' ELSE 'salesperson' END AS role
+                           du.user_id, u.name AS user_name, du.last_login_at, u.role
                     FROM device d
                     JOIN device_user du ON du.device_id = d.id
                     JOIN app_user u ON u.id = du.user_id

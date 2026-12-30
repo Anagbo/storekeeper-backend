@@ -2,6 +2,7 @@ package com.storekeeper.api.sync;
 
 import static io.restassured.RestAssured.given;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -31,6 +32,26 @@ class RolePermissionsTest {
                 "event/transaction/installment_addon", "event/transaction/income", "event/payment", "event/reminder",
                 "event/signature", "event/stockEvent", "thing/customer", "thing/debt"),
                 RolePermissions.SALESPERSON.keySet());
+    }
+
+    /** Whatever a viewer's own rights cover: view_owed is what a reminder needs, and it is still a no. */
+    @Test
+    void aViewerMayPushNothing() {
+        for (String kind : RolePermissions.KINDS.keySet()) {
+            String[] parts = kind.split("/");
+            ObjectNode body = Fixtures.JSON.createObjectNode();
+            if (parts[0].equals("thing")) {
+                assertFalse(RolePermissions.mayPushThing(Role.VIEWER, parts[1], body), kind);
+                assertFalse(RolePermissions.mayChangeStoredThing(Role.VIEWER, parts[1], body, null), kind);
+            } else {
+                if (parts.length == 3) {
+                    body.put("type", parts[2]);
+                }
+                assertFalse(RolePermissions.mayPushEvent(Role.VIEWER, parts[1], null, body), kind);
+            }
+        }
+        assertFalse(RolePermissions.mayPushEvent(Role.VIEWER, "transaction", null,
+                Fixtures.JSON.createObjectNode().put("type", "refund")), "an unknown transaction type");
     }
 
     // ---- accepted

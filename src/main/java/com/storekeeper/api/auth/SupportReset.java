@@ -1,5 +1,6 @@
 package com.storekeeper.api.auth;
 
+import com.storekeeper.api.access.Role;
 import java.security.SecureRandom;
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -133,8 +134,14 @@ final class SupportReset {
         if (s == null) {
             throw new Refused("No account has that number.");
         }
-        if (!"owner".equals(s.role())) {
-            throw new Refused("That number belongs to a salesperson. Their shop owner resets their PIN in the app.");
+        String refusal = switch (Role.fromClaim(s.role()).orElseThrow()) {
+            case OWNER -> null;
+            case SALESPERSON -> "That number belongs to a salesperson. Their shop owner resets their PIN in the app.";
+            case VIEWER -> "That number belongs to a view-only owner. Support resets only the PIN of the owner"
+                    + " who runs the shop.";
+        };
+        if (refusal != null) {
+            throw new Refused(refusal);
         }
         if (s.disabled()) {
             throw new Refused("That account is disabled.");

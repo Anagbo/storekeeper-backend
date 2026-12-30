@@ -19,8 +19,9 @@ import java.util.stream.Collectors;
  * place that decides it (mapping decided 5 Dec 2026, contract/README.md "Capabilities").
  *
  * <p>A record needs one or more capabilities, worked out from its kind and content: a sale that
- * takes money back is a correction ({@code correct_debts}), not a sale. A record may be pushed by a
- * role that has every capability it needs ({@link Capability#forRole}). A record no capability
+ * takes money back is a correction ({@code correct_debts}), not a sale. An owner may push any record,
+ * a salesperson one that needs only their capabilities, a viewer none (their push is refused as a
+ * whole before this is asked). A record no capability
  * covers (an unknown transaction type) needs none: the owner may push it, as before, and a
  * salesperson may not. On top of that, a salesperson never writes a field in {@link OwnerOnly},
  * also where the record's capability is theirs (a sale line cost belongs to {@code sell} for an
@@ -110,20 +111,33 @@ public final class RolePermissions {
     }
 
     public static boolean mayPushEvent(Role role, String type, UUID reversalOf, ObjectNode payload) {
-        return mayPush(role, neededForEvent(type, reversalOf, payload))
-                && (role == Role.OWNER || !OwnerOnly.eventWritesOwnerOnly(type, payload));
+        return switch (role) {
+            case OWNER -> true;
+            case SALESPERSON -> salespersonHas(neededForEvent(type, reversalOf, payload))
+                    && !OwnerOnly.eventWritesOwnerOnly(type, payload);
+            case VIEWER -> false; // also a reminder, although view_owed covers it
+        };
     }
 
     public static boolean mayPushThing(Role role, String kind, ObjectNode changes) {
-        return mayPush(role, neededForThing(kind, changes))
-                && (role == Role.OWNER || !OwnerOnly.thingWritesOwnerOnly(kind, changes));
+        return switch (role) {
+            case OWNER -> true;
+            case SALESPERSON -> salespersonHas(neededForThing(kind, changes))
+                    && !OwnerOnly.thingWritesOwnerOnly(kind, changes);
+            case VIEWER -> false;
+        };
     }
 
     /** Additional owner-only changes determined from the stored record, before merging clocks. */
     static boolean mayChangeStoredThing(Role role, String kind, ObjectNode changes, ThingMerge.State current) {
-        if (role == Role.OWNER || current == null) {
-            return true;
-        }
+        return switch (role) {
+            case OWNER -> true;
+            case SALESPERSON -> current == null || salespersonMayChange(kind, changes, current);
+            case VIEWER -> false;
+        };
+    }
+
+    private static boolean salespersonMayChange(String kind, ObjectNode changes, ThingMerge.State current) {
         boolean debt = kind.equals("debt");
         if ((debt || kind.equals("customer")) && current.deletedAt() != null
                 && changes.path(ThingMerge.DELETED_AT).isNull()) {
@@ -138,9 +152,9 @@ public final class RolePermissions {
                 : !current.fields().hasNonNull(customerId);
     }
 
-    /** An owner may push anything; anyone else what their capabilities cover, and never an uncovered kind. */
-    private static boolean mayPush(Role role, Set<Capability> needed) {
-        return role == Role.OWNER || !needed.isEmpty() && Capability.forRole(role).containsAll(needed);
+    /** A salesperson may push what their capabilities cover, and never an uncovered kind. */
+    private static boolean salespersonHas(Set<Capability> needed) {
+        return !needed.isEmpty() && Capability.SALESPERSON.containsAll(needed);
     }
 
     /** What an event needs; empty when no capability covers it. Any event that reverses another is a correction. */

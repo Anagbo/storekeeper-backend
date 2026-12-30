@@ -9,6 +9,7 @@ import com.storekeeper.api.access.Caller;
 import com.storekeeper.api.access.Capability;
 import com.storekeeper.api.access.Plan;
 import com.storekeeper.api.access.Plans;
+import com.storekeeper.api.access.Role;
 import com.storekeeper.api.auth.AuthAudit;
 import com.storekeeper.api.auth.AuthClock;
 import com.storekeeper.api.auth.AuthFailure;
@@ -226,7 +227,7 @@ public class SyncService {
             Plan plan = Plans.forShop(c, shopId);
             Sellers sellers = new Sellers(c, caller, shopId);
             // A salesperson's sale lines get the item costs held now (SaleCostStamp); an owner's never.
-            boolean stamp = !caller.isOwner() && !rejectPushedRecords;
+            boolean stamp = caller.role() == Role.SALESPERSON && !rejectPushedRecords;
             Map<String, Long> costs = stamp ? costsAtReceipt(c, shopId, events) : Map.of();
             // A sale, a customer and an item price name price levels, and an item price its item, so what
             // is named is stored first, whatever its place in the batch. The answer keeps the batch's order.
