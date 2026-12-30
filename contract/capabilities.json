@@ -4,11 +4,13 @@
     "delete_records", "add_manual_debt", "correct_debts", "view_items", "edit_items", "set_costs",
     "receive_stock", "count_stock", "record_expenses", "view_suppliers", "view_reports", "view_profit",
     "manage_staff", "manage_shops", "change_shop_settings", "acknowledge_attention",
-    "choose_palette", "choose_export_look", "invoices", "manage_price_levels", "change_sale_price_level"
+    "choose_palette", "choose_export_look", "invoices", "manage_price_levels", "change_sale_price_level",
+    "view_all_shops", "view_changes", "manage_viewers", "upload_stock"
   ],
   "roles": {
     "owner": "all",
-    "salesperson": ["sell", "take_debt_payment", "view_today", "view_owed", "manage_customers", "view_items", "receive_stock", "invoices"]
+    "salesperson": ["sell", "take_debt_payment", "view_today", "view_owed", "manage_customers", "view_items", "receive_stock", "invoices"],
+    "viewer": ["view_today", "view_today_spent", "view_owed", "view_items", "view_suppliers", "view_reports", "view_profit", "view_all_shops", "view_changes"]
   },
   "neverRemovedByAPlan": ["sell", "take_debt_payment", "manage_staff"],
   "limits": {

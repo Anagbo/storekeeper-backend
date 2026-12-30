@@ -78,6 +78,21 @@ class ViewerMigrationTest {
         }
     }
 
+    @Test
+    void freeGetsTwoOfTheFourNewNamesAndAPlanMayListThemAll() throws SQLException {
+        try (Connection c = database.getConnection()) {
+            assertEquals(List.of("upload_stock", "view_all_shops"), list(c, "SELECT n FROM plans, "
+                    + "jsonb_array_elements_text(capabilities) AS n WHERE plan_id = 'free' AND n IN "
+                    + "('view_all_shops', 'view_changes', 'manage_viewers', 'upload_stock') ORDER BY n"));
+            assertEquals(List.of("paid \"all\"", "pilot \"all\""), list(c,
+                    "SELECT plan_id || ' ' || capabilities FROM plans WHERE plan_id IN ('pilot', 'paid') ORDER BY 1"));
+            String plan = "INSERT INTO plans (plan_id, capabilities) VALUES (?, ?::jsonb)";
+            run(c, plan, "viewers-" + UUID.randomUUID(),
+                    "[\"view_all_shops\", \"view_changes\", \"manage_viewers\", \"upload_stock\"]");
+            refused(c, "23514", plan, "bad-" + UUID.randomUUID(), "[\"manage_viewer\"]");
+        }
+    }
+
     private static UUID shop(Connection c) throws SQLException {
         UUID id = UUID.randomUUID();
         run(c, "INSERT INTO shop (id, name) VALUES (?, 'Shop')", id);

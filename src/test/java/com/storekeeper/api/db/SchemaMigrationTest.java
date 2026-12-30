@@ -164,8 +164,8 @@ class SchemaMigrationTest {
                 list("SELECT plan_id || ' ' || capabilities::text || ' ' || limits::text FROM plans "
                         + "WHERE plan_id = ANY (string_to_array(?, ',')) ORDER BY plan_id", "pilot,paid"));
         // V13: free is everything the roles allow except reports, profit and costs, one salesperson, one shop.
-        // V22 adds invoices to it, V26 the two price level names (22 names).
-        assertEquals(List.of("22 false {\"max_shops\": 1, \"max_salespersons\": 1}"),
+        // V22 adds invoices to it, V26 the two price level names, V27 view_all_shops and upload_stock (24 names).
+        assertEquals(List.of("24 false {\"max_shops\": 1, \"max_salespersons\": 1}"),
                 list("SELECT jsonb_array_length(capabilities) || ' ' "
                         + "|| jsonb_exists_any(capabilities, ARRAY['view_reports', 'view_profit', 'set_costs']) || ' ' || limits::text "
                         + "FROM plans WHERE plan_id = ?", "free"));

@@ -50,11 +50,29 @@ public enum Capability {
      * Switch a sale's price level by hand. No pushed record needs it: a sale's level may come from the
      * customer, so the server cannot tell a hand switch. The app asks.
      */
-    CHANGE_SALE_PRICE_LEVEL;
+    CHANGE_SALE_PRICE_LEVEL,
+    /** See the figures of every shop of the account together. The app asks. */
+    VIEW_ALL_SHOPS,
+    /** See what was changed or undone, and by whom. The app asks. */
+    VIEW_CHANGES,
+    /** Add and remove a {@link Role#VIEWER}. */
+    MANAGE_VIEWERS,
+    /**
+     * Load many items or arrivals from a file. No pushed record needs it: an uploaded record is an
+     * ordinary one, so the server cannot tell it. The app asks.
+     */
+    UPLOAD_STOCK;
 
     /** What a salesperson may do: exactly what they could push before capabilities existed, and {@link #INVOICES}. */
     public static final Set<Capability> SALESPERSON = Set.copyOf(EnumSet.of(SELL, TAKE_DEBT_PAYMENT, VIEW_TODAY,
             VIEW_OWED, MANAGE_CUSTOMERS, VIEW_ITEMS, RECEIVE_STOCK, INVOICES));
+
+    /**
+     * What a viewer may do: see. Not enough on its own to keep them from writing ({@link #VIEW_OWED}
+     * covers a reminder), so every change of theirs is refused as a whole ({@link ViewOnly}).
+     */
+    public static final Set<Capability> VIEWER = Set.copyOf(EnumSet.of(VIEW_TODAY, VIEW_TODAY_SPENT, VIEW_OWED,
+            VIEW_ITEMS, VIEW_SUPPLIERS, VIEW_REPORTS, VIEW_PROFIT, VIEW_ALL_SHOPS, VIEW_CHANGES));
 
     /** Never removed by a plan: a lapsed plan can limit many things, never selling, debt payments or managing staff. */
     public static final Set<Capability> NEVER_REMOVED = Set.copyOf(EnumSet.of(SELL, TAKE_DEBT_PAYMENT, MANAGE_STAFF));
@@ -72,8 +90,15 @@ public enum Capability {
         return Optional.ofNullable(name == null ? null : BY_NAME.get(name));
     }
 
-    /** The role table: an owner has every capability, a salesperson {@link #SALESPERSON}. */
+    /**
+     * The role table: an owner has every capability, a salesperson {@link #SALESPERSON}, a viewer
+     * {@link #VIEWER}. No default branch, on purpose: a new role does not compile until it is decided here.
+     */
     public static Set<Capability> forRole(Role role) {
-        return role == Role.OWNER ? Set.copyOf(EnumSet.allOf(Capability.class)) : SALESPERSON;
+        return switch (role) {
+            case OWNER -> Set.copyOf(EnumSet.allOf(Capability.class));
+            case SALESPERSON -> SALESPERSON;
+            case VIEWER -> VIEWER;
+        };
     }
 }

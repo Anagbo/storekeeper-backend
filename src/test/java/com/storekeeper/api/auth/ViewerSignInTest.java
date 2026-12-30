@@ -5,9 +5,12 @@ import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.everyItem;
 import static org.hamcrest.Matchers.nullValue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import com.storekeeper.api.access.TestPlans;
 import io.quarkus.test.junit.QuarkusTest;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 
@@ -37,6 +40,25 @@ class ViewerSignInTest {
                     .body("role", equalTo("viewer"));
         }
         given().auth().oauth2(v.access()).get("/test/access/" + UUID.randomUUID()).then().statusCode(403);
+    }
+
+    /** The plan is the shop's owner's: the same list and limits as the owner's reply, the rights role AND plan. */
+    @Test
+    void theRightsOnEachPlan() {
+        ViewerFixture v = ViewerFixture.create(client);
+        List<String> onFree = PlansAuthTest.VIEWER.stream()
+                .filter(c -> !List.of("view_reports", "view_profit", "view_changes").contains(c)).toList();
+        String refresh = v.refresh();
+        for (String plan : List.of("pilot", "paid", "free")) {
+            TestPlans.put(PlansAuthTest.owner(v.owner), plan);
+            boolean free = plan.equals("free");
+            Map<String, Object> session = client.refresh(refresh, v.deviceId).statusCode(200)
+                    .extract().jsonPath().getMap("");
+            refresh = (String) session.get("refreshToken");
+            PlansAuthTest.assertSession(session, "viewer", free ? onFree : PlansAuthTest.VIEWER,
+                    free ? FreePlanAuthTest.FREE_LIMITS : Map.of(), plan);
+            assertEquals(free ? FreePlanAuthTest.FREE_OWNER : PlansAuthTest.ALL, session.get("planCapabilities"), plan);
+        }
     }
 
     @Test
