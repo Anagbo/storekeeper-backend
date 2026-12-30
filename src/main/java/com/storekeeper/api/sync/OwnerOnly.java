@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.storekeeper.api.access.Role;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -58,9 +59,50 @@ public final class OwnerOnly {
      */
     public static final Set<String> TRANSACTION_TYPES = Set.of("expense", "supplier_payment");
 
+    /**
+     * Thing fields a viewer never receives: where the shop's Paystack money is paid out. Everything
+     * else the owner pulls, a viewer pulls too (costs, expenses, supplier payments, suppliers).
+     */
+    public static final Map<String, Set<String>> VIEWER_THING_FIELDS = Map.of(
+            "shop", Set.of("paystackPayoutNumber", "paystackPayoutNetwork"));
+
     private static final ObjectMapper JSON = new ObjectMapper();
 
     private OwnerOnly() {
+    }
+
+    // ---- what pull gives each role
+
+    static boolean seesEvent(Role role, String type, JsonNode payload) {
+        return switch (role) {
+            case OWNER, VIEWER -> true;
+            case SALESPERSON -> salespersonSeesEvent(type, payload);
+        };
+    }
+
+    static boolean seesThing(Role role, String kind) {
+        return switch (role) {
+            case OWNER, VIEWER -> true;
+            case SALESPERSON -> salespersonSeesThing(kind);
+        };
+    }
+
+    /** Removes what the role may not see from an event's payload, in place. */
+    static void hideInEvent(Role role, String type, ObjectNode payload) {
+        switch (role) {
+            case OWNER, VIEWER -> { }
+            case SALESPERSON -> hideEventFields(type, payload);
+        }
+    }
+
+    /** Removes what the role may not see from a thing's data and field clock, in place. */
+    static void hideInThing(Role role, String kind, ObjectNode data, ObjectNode fieldClock) {
+        Set<String> hidden = switch (role) {
+            case OWNER -> Set.of();
+            case SALESPERSON -> thingFields(kind);
+            case VIEWER -> VIEWER_THING_FIELDS.getOrDefault(kind, Set.of());
+        };
+        hide(hidden, data, fieldClock);
     }
 
     public static Set<String> thingFields(String kind) {
@@ -136,8 +178,14 @@ public final class OwnerOnly {
 
     /** Removes owner-only fields from a thing's data and field clock, in place. */
     public static void hideThingFields(String kind, ObjectNode data, ObjectNode fieldClock) {
-        data.remove(keysOf(thingFields(kind), data));
-        fieldClock.remove(keysOf(thingFields(kind), fieldClock));
+        hide(thingFields(kind), data, fieldClock);
+    }
+
+    private static void hide(Set<String> fields, ObjectNode data, ObjectNode fieldClock) {
+        if (!fields.isEmpty()) {
+            data.remove(keysOf(fields, data));
+            fieldClock.remove(keysOf(fields, fieldClock));
+        }
     }
 
     /** Removes owner-only fields from an event payload, in place, including inside {@code items_json}. */

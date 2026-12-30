@@ -91,7 +91,7 @@ public class SyncService {
      */
     @Transactional
     public PullResult pull(Caller caller, UUID shopId, long since, int limit) {
-        boolean owner = caller.isOwner();
+        Role role = caller.role();
         List<PulledEvent> events = new ArrayList<>();
         List<PulledThing> things = new ArrayList<>();
         long cursor = since;
@@ -130,22 +130,18 @@ public class SyncService {
                     String name = rs.getString("name");
                     if (rs.getString("rec").equals("e")) {
                         ObjectNode payload = (ObjectNode) mapper.readTree(rs.getString("body"));
-                        if (owner || OwnerOnly.salespersonSeesEvent(name, payload)) {
-                            if (!owner) {
-                                OwnerOnly.hideEventFields(name, payload);
-                            }
+                        if (OwnerOnly.seesEvent(role, name, payload)) {
+                            OwnerOnly.hideInEvent(role, name, payload);
                             events.add(new PulledEvent(rs.getString("id"), rs.getString("shop_id"),
                                     rs.getString("device_id"), rs.getString("actor_id"), rs.getString("sold_by"),
                                     name, rs.getInt("v"),
                                     ms(rs, "created_at"), ms(rs, "received_at"), rs.getString("reversal_of"),
                                     payload, seq));
                         }
-                    } else if (owner || OwnerOnly.salespersonSeesThing(name)) {
+                    } else if (OwnerOnly.seesThing(role, name)) {
                         ObjectNode data = (ObjectNode) mapper.readTree(rs.getString("body"));
                         ObjectNode clock = (ObjectNode) mapper.readTree(rs.getString("field_clock"));
-                        if (!owner) {
-                            OwnerOnly.hideThingFields(name, data, clock);
-                        }
+                        OwnerOnly.hideInThing(role, name, data, clock);
                         things.add(new PulledThing(rs.getString("id"), rs.getString("shop_id"), name, data, clock,
                                 ms(rs, "updated_at"), ms(rs, "deleted_at"), seq));
                     }
