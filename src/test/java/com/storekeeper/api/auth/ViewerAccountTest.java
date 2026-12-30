@@ -85,7 +85,7 @@ class ViewerAccountTest {
     }
 
     @Test
-    void theOwnerCannotRemoveResetOrMoveAViewerYet() {
+    void theStaffCallsDoNotKnowAViewer() {
         ViewerFixture v = ViewerFixture.create(client);
         String path = "/v1/shops/" + v.owner.shopId + "/staff/" + v.userId;
         asOwner(v).post(path + "/remove").then().statusCode(404).body("error", equalTo("not_found"));

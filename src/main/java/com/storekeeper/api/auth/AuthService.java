@@ -1030,7 +1030,7 @@ public class AuthService {
     }
 
     /** Locks the user row, so attempts on one user are counted one at a time. */
-    private static User lockUser(Connection c, String phone) throws SQLException {
+    static User lockUser(Connection c, String phone) throws SQLException {
         return Sql.one(c, """
                 SELECT id, phone, pin_hash, must_change_pin, temp_pin_expires_at, locked_until, disabled_at
                 FROM app_user WHERE phone = ? FOR UPDATE""",
@@ -1140,6 +1140,11 @@ public class AuthService {
      */
     static Plan lockOwnerPlan(Connection c, UUID ownerId, Capability needed) throws SQLException {
         lockOwner(c, ownerId);
+        return requireInPlan(c, ownerId, needed);
+    }
+
+    /** The owner's plan; 403 {@code not_in_plan} if it does not allow {@code needed}. */
+    static Plan requireInPlan(Connection c, UUID ownerId, Capability needed) throws SQLException {
         Plan plan = Plans.forUser(c, ownerId);
         if (!plan.allows(Set.of(needed))) {
             LOG.infof("owner %s refused %s: not in plan %s", ownerId, needed.wireName(), plan.planId());
@@ -1226,7 +1231,7 @@ public class AuthService {
                 userId, code.hash(), now);
     }
 
-    private static Long ms(Instant t) {
+    static Long ms(Instant t) {
         return t == null ? null : t.toEpochMilli();
     }
 

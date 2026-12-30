@@ -77,10 +77,20 @@ public class RateLimiter {
      */
     @Transactional(dontRollbackOn = AuthFailure.class)
     public void staffAdd(java.util.UUID shopId) {
+        personAdd("staff:" + shopId);
+    }
+
+    /** The same for adding a viewer, counted per owner: a viewer belongs to all of the owner's shops. */
+    @Transactional(dontRollbackOn = AuthFailure.class)
+    public void viewerAdd(java.util.UUID ownerId) {
+        personAdd("viewer:" + ownerId);
+    }
+
+    private void personAdd(String bucket) {
         Instant now = clock.now();
         try (Connection c = dataSource.getConnection()) {
-            if (hit(c, "staff:" + shopId, now, staffWindow) > staffPerShop) {
-                LOG.infof("add-salesperson rate limit hit for shop %s", shopId);
+            if (hit(c, bucket, now, staffWindow) > staffPerShop) {
+                LOG.infof("add-person rate limit hit for %s", bucket);
                 throw new AuthFailure(429, "too_many_attempts");
             }
         } catch (SQLException e) {

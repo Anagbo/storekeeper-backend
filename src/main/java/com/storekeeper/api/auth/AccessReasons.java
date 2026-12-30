@@ -15,12 +15,16 @@ public final class AccessReasons {
     private AccessReasons() {
     }
 
-    /** True when the user belongs to no shop and an owner removed them (a {@code staff_removal} row). */
+    /**
+     * True when the user belongs to no shop and an owner removed them (a {@code staff_removal} row, or
+     * for a viewer a {@code viewer_link}, which is only ever ended by a removal).
+     */
     static boolean removed(Connection c, UUID userId) throws SQLException {
         return Boolean.TRUE.equals(Sql.one(c, """
                 SELECT NOT EXISTS (SELECT 1 FROM membership m WHERE m.user_id = ?)
-                   AND EXISTS (SELECT 1 FROM staff_removal r WHERE r.user_id = ?)""",
-                rs -> rs.getBoolean(1), userId, userId));
+                   AND (EXISTS (SELECT 1 FROM staff_removal r WHERE r.user_id = ?)
+                        OR EXISTS (SELECT 1 FROM viewer_link l WHERE l.viewer_id = ?))""",
+                rs -> rs.getBoolean(1), userId, userId, userId));
     }
 
     /** True when the device is blocked, for whatever reason. */

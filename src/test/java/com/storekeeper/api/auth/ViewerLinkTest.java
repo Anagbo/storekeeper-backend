@@ -57,7 +57,7 @@ class ViewerLinkTest {
     /** Both wait for the owner's row, so whichever goes second sees what the first did. */
     @Test
     void aShopAndAViewerAddedAtTheSameMomentDoNotMissEachOther() throws Exception {
-        for (int round = 0; round < 3; round++) {
+        for (boolean viewerFirst : List.of(true, false)) {
             AuthClient.Owner owner = client.newOwner();
             UUID shop = UUID.randomUUID();
             CompletableFuture<UUID> viewer;
@@ -65,16 +65,35 @@ class ViewerLinkTest {
             try (Connection c = database.getConnection()) {
                 c.setAutoCommit(false);
                 AuthService.lockOwner(c, ownerId(owner));
-                viewer = CompletableFuture.supplyAsync(() -> add(owner, null));
-                added = CompletableFuture.supplyAsync(() -> addShop(owner, shop));
-                TimeUnit.MILLISECONDS.sleep(2500); // the viewer's PIN is hashed first
+                if (viewerFirst) {
+                    viewer = CompletableFuture.supplyAsync(() -> add(owner, null));
+                    awaitWaiting(c, 1);
+                    added = CompletableFuture.supplyAsync(() -> addShop(owner, shop));
+                } else {
+                    added = CompletableFuture.supplyAsync(() -> addShop(owner, shop));
+                    awaitWaiting(c, 1);
+                    viewer = CompletableFuture.supplyAsync(() -> add(owner, null));
+                }
+                awaitWaiting(c, 2);
                 assertFalse(viewer.isDone() || added.isDone(), "both wait for the owner's row");
                 c.rollback();
                 c.setAutoCommit(true);
             }
             assertEquals(201, added.get(20, TimeUnit.SECONDS));
-            assertEquals(ids(owner.shopId, shop), shopsOf(viewer.get(20, TimeUnit.SECONDS)));
+            assertEquals(ids(owner.shopId, shop), shopsOf(viewer.get(20, TimeUnit.SECONDS)),
+                    viewerFirst ? "the viewer first" : "the shop first");
         }
+    }
+
+    /** Until that many calls wait for a lock; this test's database has no other. */
+    private static void awaitWaiting(Connection c, int calls) throws Exception {
+        for (int i = 0; i < 100; i++) {
+            if (Sql.one(c, "SELECT count(DISTINCT pid) FROM pg_locks WHERE NOT granted", rs -> rs.getInt(1)) >= calls) {
+                return;
+            }
+            TimeUnit.MILLISECONDS.sleep(100);
+        }
+        throw new AssertionError("fewer than " + calls + " calls wait for the owner's row");
     }
 
     @Test

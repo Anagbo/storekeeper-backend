@@ -89,6 +89,22 @@ public final class AuthApi {
         }
     }
 
+    /** Owner: whether a viewer sees costs and profit. */
+    public record SeesProfit(Boolean seesProfit) {
+    }
+
+    /**
+     * An active viewer as the owner's list has it. {@code lastSeenAt}: his latest sign-in or refresh since
+     * he was added, to about the 15 minutes an access token lives; null when he never signed in.
+     */
+    @JsonInclude(JsonInclude.Include.ALWAYS)
+    public record Viewer(String id, String name, String phone, boolean seesProfit, long addedAt, Long lastSeenAt) {
+        @Override
+        public String toString() {
+            return "Viewer[id=" + id + "]";
+        }
+    }
+
     public record ResetPin(String tempPin) {
         @Override
         public String toString() {
