@@ -131,6 +131,23 @@ class ReturnPushTest {
 
     // ---- shape of a return
 
+    /** The app's own total of the two: it may be left out, and is never checked against them. */
+    @Test
+    void amountPesewasMayBeSentOrLeftOut() {
+        ObjectNode sent = payload(ret(owner));
+        assertEquals(sent.get("offDebtPesewas").asLong() + sent.get("paidBackPesewas").asLong(),
+                sent.path("amountPesewas").asLong(), "the fixture's is right");
+        assertEquals(List.of(), reasonsFor(p -> { }));
+        assertEquals(List.of(), reasonsFor(p -> p.remove("amountPesewas")));
+        assertEquals(List.of(), reasonsFor(p -> p.put("amountPesewas", 1)));
+    }
+
+    @Test
+    void amountPesewasSentIsAWholeNumberNotBelowZero() {
+        refused("invalid", p -> p.put("amountPesewas", -1200), p -> p.putNull("amountPesewas"));
+        refused("non_integer_money", p -> p.put("amountPesewas", "1200"), p -> p.put("amountPesewas", 1200.5));
+    }
+
     @Test
     void saleIdIsAUuid() {
         refused("invalid", p -> p.remove("saleId"), p -> p.put("saleId", "sale 1"), p -> p.put("saleId", 1));

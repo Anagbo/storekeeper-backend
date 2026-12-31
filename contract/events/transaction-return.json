@@ -14,6 +14,7 @@
     "offDebtPesewas": 700,
     "paidBackPesewas": 500,
     "paidBackMethod": "cash",
+    "amountPesewas": 1200,
     "customerId": "0193a8c0-0000-7000-8000-000000000301",
     "debtId": "0193a8c0-0000-7000-8000-000000000401",
     "signedAmountPesewas": -700

@@ -408,6 +408,7 @@ A return (2.5.0) is money and goods going back on one sale. It is a new event, `
 | `paidBackPesewas` | money handed back; whole, 0 or more |
 | `paidBackMethod` | `cash` or `momo`; required when `paidBackPesewas` is above 0, else absent, null or one of the two |
 | `customerId`, `debtId` | UUIDs, required when `offDebtPesewas` is above 0 |
+| `amountPesewas` | optional; the app sends `offDebtPesewas + paidBackPesewas`; when present whole, 0 or more, and not compared with the two |
 | `signedAmountPesewas` | exactly minus `offDebtPesewas` (0 when nothing comes off a debt), so balances move as everywhere |
 
 **A line** of `lines_json`: `lineIndex` (its position in the sale's `items_json`, whole, 0 or more), `productId` (a UUID, or null for a line without an item, such as "Other amount"), `quantityMilli` (whole, 1 to 1,000,000,000, else `invalid_quantity`), `refundPesewas` (whole, 0 or more) and `destination`, `shelf` or `damaged` (required for an item; may be absent when `productId` is null). The `refundPesewas` of all lines add up to exactly `offDebtPesewas + paidBackPesewas`, else `invalid`.

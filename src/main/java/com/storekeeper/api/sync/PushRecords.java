@@ -520,6 +520,9 @@ public final class PushRecords {
         }
         long offDebt = notNegative(payload, "offDebtPesewas");
         long paidBack = notNegative(payload, "paidBackPesewas");
+        if (payload.has("amountPesewas")) {
+            notNegative(payload, "amountPesewas"); // optional, and not compared with the two above
+        }
         JsonNode method = payload.get("paidBackMethod");
         boolean noMethod = method == null || method.isNull();
         if (noMethod ? paidBack > 0 : !(method.isTextual() && PAID_BACK_METHODS.contains(method.asText()))) {
