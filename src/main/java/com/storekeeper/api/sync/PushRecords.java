@@ -85,6 +85,18 @@ public final class PushRecords {
     public static final Set<String> SOLD_BY_TRANSACTIONS = Set.of("sale", "installment_sale", "installment_addon",
             "income");
 
+    /** The transaction type of a return of sold lines; never a reversal. */
+    public static final String RETURN = "return";
+
+    /** The transaction type that undoes a return; never a reversal either. */
+    public static final String RETURN_UNDO = "return_undo";
+
+    /** True for a return and for the undo of one. */
+    static boolean isReturnKind(String type, JsonNode payload) {
+        String kind = payload.path("type").asText();
+        return type.equals("transaction") && (kind.equals(RETURN) || kind.equals(RETURN_UNDO));
+    }
+
     /** The largest quantity of one item line, in thousandths of its unit. */
     public static final long MAX_QUANTITY_MILLI = 1_000_000_000L;
 
@@ -155,6 +167,9 @@ public final class PushRecords {
             }
             if (type.equals("signature")) {
                 checkSignature(payload);
+            }
+            if (isReturnKind(type, payload) && RolePermissions.reverses(reversalOf, (ObjectNode) payload)) {
+                throw new Rejected(INVALID);
             }
             if (!RolePermissions.mayPushEvent(caller.role(), type, reversalOf, (ObjectNode) payload)) {
                 throw new Rejected(RolePermissions.OWNER_ONLY);

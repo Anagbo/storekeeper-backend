@@ -78,6 +78,8 @@ public final class RolePermissions {
             Map.entry("event/transaction/income_reversal", Kind.always(Capability.CORRECT_DEBTS)),
             Map.entry("event/transaction/expense", Kind.always(Capability.RECORD_EXPENSES)),
             Map.entry("event/transaction/supplier_payment", Kind.always(Capability.RECORD_EXPENSES)),
+            Map.entry("event/transaction/" + PushRecords.RETURN, Kind.always(Capability.RECORD_RETURNS)),
+            Map.entry("event/transaction/" + PushRecords.RETURN_UNDO, Kind.always(Capability.UNDO_RETURNS)),
             Map.entry("event/reminder", Kind.always(Capability.VIEW_OWED)),
             // The capability of the record it signs (the payload is checked before this).
             Map.entry("event/signature", new Kind(Set.of(Capability.SELL, Capability.MANAGE_CUSTOMERS),
@@ -157,9 +159,13 @@ public final class RolePermissions {
         return !needed.isEmpty() && Capability.SALESPERSON.containsAll(needed);
     }
 
-    /** What an event needs; empty when no capability covers it. Any event that reverses another is a correction. */
+    /**
+     * What an event needs; empty when no capability covers it. Any event that reverses another is a
+     * correction, but a return and its undo are never one: they have rights of their own, and
+     * {@link PushRecords} refuses one that carries a reversal field.
+     */
     public static Set<Capability> neededForEvent(String type, UUID reversalOf, ObjectNode payload) {
-        if (reverses(reversalOf, payload)) {
+        if (!PushRecords.isReturnKind(type, payload) && reverses(reversalOf, payload)) {
             return Set.of(Capability.CORRECT_DEBTS);
         }
         String kind =type.equals("transaction") ? "event/transaction/" + payload.path("type").asText() : "event/" + type;
