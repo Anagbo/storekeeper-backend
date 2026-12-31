@@ -21,17 +21,17 @@ class CapabilityTest {
             "set_costs", "receive_stock", "count_stock", "record_expenses", "view_suppliers", "view_reports",
             "view_profit", "manage_staff", "manage_shops", "change_shop_settings", "acknowledge_attention",
             "choose_palette", "choose_export_look", "invoices", "manage_price_levels", "change_sale_price_level",
-            "view_all_shops", "view_changes", "manage_viewers", "upload_stock");
+            "view_all_shops", "view_changes", "manage_viewers", "upload_stock", "record_returns", "undo_returns");
 
     static final List<String> SALESPERSON = List.of("sell", "take_debt_payment", "view_today", "view_owed",
-            "manage_customers", "view_items", "receive_stock", "invoices");
+            "manage_customers", "view_items", "receive_stock", "invoices", "record_returns");
 
     static final List<String> VIEWER = List.of("view_today", "view_today_spent", "view_owed", "view_items",
             "view_suppliers", "view_reports", "view_profit", "view_all_shops", "view_changes");
 
     @Test
     void theNamesAreExactlyThese() {
-        assertEquals(31, ALL.size());
+        assertEquals(33, ALL.size());
         assertEquals(ALL, Arrays.stream(Capability.values()).map(Capability::wireName).toList());
         for (String name : ALL) {
             assertEquals(name, Capability.fromWireName(name).orElseThrow().wireName());
@@ -49,7 +49,7 @@ class CapabilityTest {
                     "salesperson " + c);
             assertEquals(VIEWER.contains(c.wireName()), Capability.forRole(Role.VIEWER).contains(c), "viewer " + c);
         }
-        assertEquals(8, SALESPERSON.size());
+        assertEquals(9, SALESPERSON.size());
         assertEquals(9, VIEWER.size());
         Plan pilot = Plans.parse(Plan.PILOT, "\"all\"", "{}");
         assertEquals(ALL, pilot.effectiveNames(Role.OWNER));

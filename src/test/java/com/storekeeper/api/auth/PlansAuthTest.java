@@ -22,10 +22,10 @@ class PlansAuthTest {
             "set_costs", "receive_stock", "count_stock", "record_expenses", "view_suppliers", "view_reports",
             "view_profit", "manage_staff", "manage_shops", "change_shop_settings", "acknowledge_attention",
             "choose_palette", "choose_export_look", "invoices", "manage_price_levels", "change_sale_price_level",
-            "view_all_shops", "view_changes", "manage_viewers", "upload_stock");
+            "view_all_shops", "view_changes", "manage_viewers", "upload_stock", "record_returns", "undo_returns");
 
     static final List<String> SALESPERSON = List.of("sell", "take_debt_payment", "view_today", "view_owed",
-            "manage_customers", "view_items", "receive_stock", "invoices");
+            "manage_customers", "view_items", "receive_stock", "invoices", "record_returns");
 
     static final List<String> VIEWER = List.of("view_today", "view_today_spent", "view_owed", "view_items",
             "view_suppliers", "view_reports", "view_profit", "view_all_shops", "view_changes");

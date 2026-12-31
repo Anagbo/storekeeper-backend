@@ -164,8 +164,9 @@ class SchemaMigrationTest {
                 list("SELECT plan_id || ' ' || capabilities::text || ' ' || limits::text FROM plans "
                         + "WHERE plan_id = ANY (string_to_array(?, ',')) ORDER BY plan_id", "pilot,paid"));
         // V13: free is everything the roles allow except reports, profit and costs, one salesperson, one shop.
-        // V22 adds invoices to it, V26 the two price level names, V27 view_all_shops and upload_stock (24 names).
-        assertEquals(List.of("24 false {\"max_shops\": 1, \"max_salespersons\": 1}"),
+        // V22 adds invoices to it, V26 the two price level names, V27 view_all_shops and upload_stock, V31 the two
+        // return names (26 names).
+        assertEquals(List.of("26 false {\"max_shops\": 1, \"max_salespersons\": 1}"),
                 list("SELECT jsonb_array_length(capabilities) || ' ' "
                         + "|| jsonb_exists_any(capabilities, ARRAY['view_reports', 'view_profit', 'set_costs']) || ' ' || limits::text "
                         + "FROM plans WHERE plan_id = ?", "free"));
@@ -195,6 +196,17 @@ class SchemaMigrationTest {
             run(c, plan, "looks-" + UUID.randomUUID(), "[\"sell\", \"choose_palette\", \"choose_export_look\"]");
             refused(c, "23514", plan, "bad-" + UUID.randomUUID(), "[\"choose_palette\", \"choose_font\"]");
             refused(c, "23514", plan, "bad-" + UUID.randomUUID(), "\"some\"");
+        }
+    }
+
+    @Test
+    void v31LetsAPlanListTheReturnNamesAndGivesThemToFree() throws SQLException {
+        assertEquals("true", single("SELECT (capabilities @> '[\"record_returns\", \"undo_returns\"]'::jsonb)::text "
+                + "FROM plans WHERE plan_id = ?", "free"));
+        try (Connection c = dataSource.getConnection()) {
+            String plan = "INSERT INTO plans (plan_id, capabilities) VALUES (?, ?::jsonb)";
+            run(c, plan, "returns-" + UUID.randomUUID(), "[\"record_returns\", \"undo_returns\"]");
+            refused(c, "23514", plan, "bad-" + UUID.randomUUID(), "[\"record_returns\", \"undo_return\"]");
         }
     }
 
