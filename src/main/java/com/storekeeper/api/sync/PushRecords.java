@@ -83,7 +83,7 @@ public final class PushRecords {
 
     /** Transaction types that may carry {@code soldBy}; a {@code payment} event may too. */
     public static final Set<String> SOLD_BY_TRANSACTIONS = Set.of("sale", "installment_sale", "installment_addon",
-            "income");
+            "income", "return", "return_undo");
 
     /** The transaction type of a return of sold lines; never a reversal. */
     public static final String RETURN = "return";
@@ -168,8 +168,8 @@ public final class PushRecords {
             if (type.equals("signature")) {
                 checkSignature(payload);
             }
-            if (isReturnKind(type, payload) && RolePermissions.reverses(reversalOf, (ObjectNode) payload)) {
-                throw new Rejected(INVALID);
+            if (isReturnKind(type, payload)) {
+                checkReturnKind(reversalOf, (ObjectNode) payload);
             }
             if (!RolePermissions.mayPushEvent(caller.role(), type, reversalOf, (ObjectNode) payload)) {
                 throw new Rejected(RolePermissions.OWNER_ONLY);
@@ -473,6 +473,139 @@ public final class PushRecords {
                 if (line.path(field).asLong() < 0) {
                     throw new Rejected(INVALID);
                 }
+            }
+        }
+    }
+
+    /** A return's lines, a JSON string holding an array of line objects. */
+    public static final String LINES_JSON = "lines_json";
+
+    /** The most lines one return may name. */
+    public static final int MAX_RETURN_LINES = 200;
+
+    /** Where a returned item goes. */
+    private static final Set<String> DESTINATIONS = Set.of("shelf", "damaged");
+
+    /** How money is paid back. */
+    private static final Set<String> PAID_BACK_METHODS = Set.of("cash", "momo");
+
+    /** All the payload of a {@code return_undo} may hold. */
+    private static final Set<String> RETURN_UNDO_FIELDS = Set.of("type", "returnId", "saleId");
+
+    /**
+     * The shape of a return or a return_undo. It looks at this record only, never at the sale or at
+     * anything stored, and never at the clock or a setting: a return is money already paid out, so
+     * the same record must get the same answer on a retry and in a restore. Business rules (too many
+     * pieces, too old, the shop's switch) are the app's. Called after {@link #checkMoney}.
+     */
+    static void checkReturnKind(UUID reversalOf, ObjectNode payload) {
+        if (RolePermissions.reverses(reversalOf, payload)) {
+            throw new Rejected(INVALID);
+        }
+        rejectCosts(payload);
+        uuid(payload, "saleId");
+        if (payload.path("type").asText().equals(RETURN_UNDO)) {
+            uuid(payload, "returnId");
+            payload.fieldNames().forEachRemaining(field -> {
+                if (!RETURN_UNDO_FIELDS.contains(field)) {
+                    throw new Rejected(INVALID);
+                }
+            });
+            return;
+        }
+        long refunds = 0;
+        JsonNode lines = returnLines(payload.get(LINES_JSON));
+        for (JsonNode line : lines) {
+            refunds += checkReturnLine(line);
+        }
+        long offDebt = notNegative(payload, "offDebtPesewas");
+        long paidBack = notNegative(payload, "paidBackPesewas");
+        JsonNode method = payload.get("paidBackMethod");
+        boolean noMethod = method == null || method.isNull();
+        if (noMethod ? paidBack > 0 : !(method.isTextual() && PAID_BACK_METHODS.contains(method.asText()))) {
+            throw new Rejected(INVALID);
+        }
+        if (offDebt > 0) {
+            uuid(payload, "customerId");
+            uuid(payload, "debtId");
+        }
+        JsonNode signed = payload.path("signedAmountPesewas");
+        if (!signed.isIntegralNumber() || signed.asLong() != -offDebt || refunds != offDebt + paidBack) {
+            throw new Rejected(INVALID);
+        }
+    }
+
+    /** The lines of a return: 1 to {@link #MAX_RETURN_LINES} objects, their money and text checked as a sale's. */
+    private static JsonNode returnLines(JsonNode linesJson) {
+        if (linesJson == null || !linesJson.isTextual()) {
+            throw new Rejected(INVALID);
+        }
+        JsonNode lines;
+        try {
+            lines = LINES.readTree(linesJson.asText());
+        } catch (JsonProcessingException e) {
+            throw new Rejected(INVALID);
+        }
+        if (lines == null || !lines.isArray() || lines.isEmpty() || lines.size() > MAX_RETURN_LINES) {
+            throw new Rejected(INVALID);
+        }
+        for (JsonNode line : lines) {
+            if (!line.isObject()) {
+                throw new Rejected(INVALID);
+            }
+        }
+        checkMoney(lines);
+        checkText(lines, Set.of());
+        rejectCosts(lines);
+        return lines;
+    }
+
+    /** One line's shape; the money it refunds. An item line (with a {@code productId}) says where the item goes. */
+    private static long checkReturnLine(JsonNode line) {
+        JsonNode index = line.path("lineIndex");
+        if (!index.isIntegralNumber() || !index.canConvertToInt() || index.asInt() < 0) {
+            throw new Rejected(INVALID);
+        }
+        boolean item = line.hasNonNull("productId");
+        if (item) {
+            uuid(line, "productId");
+        }
+        JsonNode q = line.path("quantityMilli");
+        if (!q.isIntegralNumber() || !q.canConvertToLong() || q.asLong() < 1 || q.asLong() > MAX_QUANTITY_MILLI) {
+            throw new Rejected(INVALID_QUANTITY);
+        }
+        if (line.hasNonNull("destination") ? !DESTINATIONS.contains(line.get("destination").asText()) : item) {
+            throw new Rejected(INVALID);
+        }
+        return notNegative(line, "refundPesewas");
+    }
+
+    /** A money field that must be there and be 0 or more; {@link #checkMoney} has bounded it. */
+    private static long notNegative(JsonNode node, String field) {
+        JsonNode v = node.path(field);
+        if (!v.isIntegralNumber() || v.asLong() < 0) {
+            throw new Rejected(INVALID);
+        }
+        return v.asLong();
+    }
+
+    /** A return carries no costs: no key with {@code cost} in its name, at any depth. */
+    private static void rejectCosts(JsonNode node) {
+        if (node.isObject()) {
+            Iterator<Map.Entry<String, JsonNode>> it = node.fields();
+            while (it.hasNext()) {
+                Map.Entry<String, JsonNode> e = it.next();
+                if (normalised(e.getKey()).contains("cost")) {
+                    throw new Rejected(INVALID);
+                }
+                rejectCosts(e.getValue());
+                if (e.getKey().equals(ITEMS_JSON) && !e.getValue().isNull()) {
+                    rejectCosts(lines(e.getValue()));
+                }
+            }
+        } else if (node.isArray()) {
+            for (JsonNode v : node) {
+                rejectCosts(v);
             }
         }
     }
