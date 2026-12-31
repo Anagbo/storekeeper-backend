@@ -30,7 +30,7 @@ class RolePermissionsTest {
     void theSalespersonListIsExactlyThis() {
         assertEquals(Set.of("event/transaction/sale", "event/transaction/installment_sale",
                 "event/transaction/installment_addon", "event/transaction/income", "event/payment", "event/reminder",
-                "event/signature", "event/stockEvent", "thing/customer", "thing/debt"),
+                "event/signature", "event/stockEvent", "event/transaction/return", "thing/customer", "thing/debt"),
                 RolePermissions.SALESPERSON.keySet());
     }
 
