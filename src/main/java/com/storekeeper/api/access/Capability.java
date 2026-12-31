@@ -61,11 +61,21 @@ public enum Capability {
      * Load many items or arrivals from a file. No pushed record needs it: an uploaded record is an
      * ordinary one, so the server cannot tell it. The app asks.
      */
-    UPLOAD_STOCK;
+    UPLOAD_STOCK,
+    /**
+     * Record a return: a transaction of type {@code return}. Whether salespersons are offered it is a shop
+     * setting the app reads; a role set cannot depend on it, so the server takes their return.
+     */
+    RECORD_RETURNS,
+    /** Undo a return: a transaction of type {@code return_undo}. */
+    UNDO_RETURNS;
 
-    /** What a salesperson may do: exactly what they could push before capabilities existed, and {@link #INVOICES}. */
+    /**
+     * What a salesperson may do: what they could push before capabilities existed, {@link #INVOICES} and
+     * {@link #RECORD_RETURNS}.
+     */
     public static final Set<Capability> SALESPERSON = Set.copyOf(EnumSet.of(SELL, TAKE_DEBT_PAYMENT, VIEW_TODAY,
-            VIEW_OWED, MANAGE_CUSTOMERS, VIEW_ITEMS, RECEIVE_STOCK, INVOICES));
+            VIEW_OWED, MANAGE_CUSTOMERS, VIEW_ITEMS, RECEIVE_STOCK, INVOICES, RECORD_RETURNS));
 
     /**
      * What a viewer may do: see. Not enough on its own to keep them from writing ({@link #VIEW_OWED}
