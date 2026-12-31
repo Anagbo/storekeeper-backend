@@ -274,6 +274,68 @@ class ReturnPushTest {
         }
     }
 
+    // ---- the rest of the safe path
+
+    @Test
+    void theSameReturnPushedAgainIsAcceptedAgain() {
+        for (String token : List.of(ownerToken, staffToken)) {
+            ObjectNode e = ret(token.equals(ownerToken) ? owner : staff);
+            assertAccepted(push(token, List.of(e)), 1);
+            assertAccepted(push(token, List.of(e)), 1);
+        }
+        ObjectNode undone = undo(owner);
+        assertAccepted(push(ownerToken, List.of(undone)), 1);
+        assertAccepted(push(ownerToken, List.of(undone)), 1);
+        assertEquals(3, pull(ownerToken).get("events").size(), "each is stored once");
+    }
+
+    @Test
+    void aRestoreTakesThemInAnyOrderAlsoBeforeTheSale() {
+        ObjectNode sale = Fixtures.record("events/transaction-credit-sale.json", shop).put("actorId", owner.toString());
+        String saleId = sale.get("id").asText();
+        ObjectNode back = ret(staff); // made by a salesperson before the wipe
+        back.put("soldBy", UUID.randomUUID().toString()); // whom no list knows any more
+        payload(back).put("saleId", saleId);
+        ObjectNode undone = undo(owner);
+        payload(undone).put("saleId", saleId).put("returnId", back.get("id").asText());
+
+        assertAccepted(restore(List.of(undone, back)), 2);
+        assertAccepted(restore(List.of(sale)), 1);
+        assertAccepted(restore(List.of(back, undone, sale)), 3);
+    }
+
+    @Test
+    void everyRolePullsThemAsSent() {
+        ObjectNode back = ret(owner);
+        ObjectNode undone = undo(owner);
+        assertAccepted(push(ownerToken, List.of(back, undone)), 2);
+        UUID viewer = UUID.randomUUID();
+        String viewerToken = TestTokens.token(viewer, Role.VIEWER, shop);
+
+        JsonNode owners = pull(ownerToken);
+        assertEquals(2, owners.get("events").size());
+        assertEquals(back.get("payload"), owners.at("/events/0/payload"));
+        assertEquals(undone.get("payload"), owners.at("/events/1/payload"));
+        assertEquals(owners.get("events"), pull(staffToken).get("events"), "salesperson");
+        assertEquals(owners.get("events"), pull(viewerToken).get("events"), "viewer");
+
+        given().auth().oauth2(ownerToken).contentType(ContentType.JSON).body("{\"seesProfit\":false}")
+                .post("/v1/viewers/" + viewer + "/sees-profit").then().statusCode(204);
+        assertEquals(owners.get("events"), pull(viewerToken).get("events"), "viewer who sees no profit");
+    }
+
+    @Test
+    void anotherUnknownTransactionTypeIsAsBefore() {
+        ObjectNode e = ret(owner);
+        payload(e).removeAll().put("type", "exchange").put("unitCostPesewas", 1);
+        assertAccepted(push(ownerToken, List.of(e)), 1);
+        assertEquals(List.of("owner_only"),
+                reasons(push(staffToken, List.of(e.deepCopy().put("actorId", staff.toString())))));
+        ObjectNode reversing = ret(owner).put("reversalOf", UUID.randomUUID().toString());
+        payload(reversing).put("type", "exchange");
+        assertAccepted(push(ownerToken, List.of(reversing)), 1);
+    }
+
     // ---- helpers
 
     private ObjectNode ret(UUID actor) {
