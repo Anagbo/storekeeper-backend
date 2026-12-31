@@ -1,0 +1,21 @@
+{
+  "id": "0193a8c0-0000-7000-8000-000000000121",
+  "shopId": "0193a8c0-0000-7000-8000-0000000000a1",
+  "deviceId": "0193a8c0-0000-7000-8000-0000000000d1",
+  "actorId": "0193a8c0-0000-7000-8000-0000000000c1",
+  "type": "transaction",
+  "v": 1,
+  "createdAt": 1796112000120,
+  "reversalOf": null,
+  "payload": {
+    "type": "return",
+    "saleId": "0193a8c0-0000-7000-8000-000000000111",
+    "lines_json": "[{\"lineIndex\":0,\"productId\":\"0193a8c0-0000-7000-8000-000000000201\",\"quantityMilli\":1000,\"refundPesewas\":1200,\"destination\":\"shelf\"}]",
+    "offDebtPesewas": 700,
+    "paidBackPesewas": 500,
+    "paidBackMethod": "cash",
+    "customerId": "0193a8c0-0000-7000-8000-000000000301",
+    "debtId": "0193a8c0-0000-7000-8000-000000000401",
+    "signedAmountPesewas": -700
+  }
+}

@@ -5,7 +5,7 @@ read it from the test classpath as `contract/...` (mapped in `pom.xml`), and the
 (`storekeeper-light`) copies the files into its own tests, so both sides agree on the
 wire format and the merge rules.
 
-- `events/` – one file per event type (`transaction`, `payment`, `reminder`, `signature`, `stockEvent`, `attentionAck`), `transaction-credit-sale.json`, a sale on credit with an `invoice_no`, `transaction-price-level.json`, a sale at a price level, and `transaction-price-level-mixed.json`, a sale whose lines are at different levels (`transaction.json` is a sale without one, as older apps send it).
+- `events/` – one file per event type (`transaction`, `payment`, `reminder`, `signature`, `stockEvent`, `attentionAck`), `transaction-credit-sale.json`, a sale on credit with an `invoice_no`, `transaction-price-level.json`, a sale at a price level, and `transaction-price-level-mixed.json`, a sale whose lines are at different levels (`transaction.json` is a sale without one, as older apps send it). `transaction-return.json`, a return of one piece of the credit sale, and `transaction-return-undo.json`, the undo of that return (see "Returns").
 - `things/` – one file per thing kind (`product`, `customer`, `supplier`, `debt`, `shop`, `priceLevel`, `itemPrice`).
 - `batches/` – scenarios: a merge of two devices, a tombstone against an older update, cache fields that get stripped, a debt collection (payment and income pair), the owner's restore push after a server wipe (`restore-push.json`, see "Restore push"), and pull answers with `latestSeq` and `serverEpoch` (`pull-latest-seq.json`, see "Pull").
 - `capabilities.json` – capability names, the role table, limit names, plan reasons and which capability each record kind needs.
@@ -19,7 +19,7 @@ ones before pushing.
 ## Decisions (owner, 30 Nov 2026)
 1. **Times are epoch milliseconds** (JSON integers) everywhere: `createdAt`, `updatedAt`, `deletedAt`, a change's `at` and field-clock `t`. ISO strings are rejected. The server stores them as `timestamptz` and returns the same epoch ms on pull.
 2. **Names stay as the app stores them.** Exceptions to camelCase: `total_amount`, `cost_price_pesewas`, `cost_at_sale_pesewas`, `items_json`. Sale lines are a JSON string in `items_json`; the server parses it for validation and filtering and returns it as the same string, with two exceptions. A sale pushed by a salesperson (`sale`, `installment_sale`, `installment_addon`, not a reversal): the server fills each empty `cost_at_sale_pesewas` (null or missing) of a line that has a `productId` with the item's cost it holds at receipt, once and never replacing a stored value, and returns that sale to the owner as re-serialised compact JSON (key order and number formats kept) with the costs in it; if no cost is filled, the string is stored as sent. A salesperson's own pull has the cost key removed (re-serialised). Date-only values (`dueDate`, `firstDueDate`, `nextDueDate`) are `yyyy-mm-dd` strings.
-3. **Event types:** `transaction` (its own `type` stays inside the payload: `sale`, `installment_sale`, `installment_addon`, `manual_debt`, `debt_adjustment`, `income`, `income_reversal`, `expense`, `supplier_payment`), `payment`, `reminder`, `signature`, `stockEvent`, and `attentionAck` (accepted, nothing sends it yet). Thing kinds: `product`, `customer`, `supplier`, `debt`, `shop`, `priceLevel`, `itemPrice`.
+3. **Event types:** `transaction` (its own `type` stays inside the payload: `sale`, `installment_sale`, `installment_addon`, `manual_debt`, `debt_adjustment`, `income`, `income_reversal`, `expense`, `supplier_payment`, and since 2.5.0 `return` and `return_undo`, see "Returns"), `payment`, `reminder`, `signature`, `stockEvent`, and `attentionAck` (accepted, nothing sends it yet). Thing kinds: `product`, `customer`, `supplier`, `debt`, `shop`, `priceLevel`, `itemPrice`.
 4. **Deletion is `deletedAt` only.** A product with `active: false` is not deleted (the app is dropping `active`).
 5. **A debt collection writes two events for the same money:** a `payment` (it carries `signedAmountPesewas`) and an `income` transaction (it does not). Only records with `signedAmountPesewas` count toward balances. Never add the payment and the income together: the income is money in, the payment is the debt going down. See `batches/debt-collection.json`.
 
@@ -343,9 +343,9 @@ and a sign-in on `…d1` answers `403 {"error": "device_revoked"}`. Each item ke
 ## Capabilities and plans
 `capabilities.json` is the machine-readable copy of this section: the list, the role table, the limit names, the reasons and the record kind mapping. The PWA copies it.
 
-**Capabilities** (31): `sell`, `take_debt_payment`, `view_today`, `view_today_spent`, `view_owed`, `manage_customers`, `delete_records`, `add_manual_debt`, `correct_debts`, `view_items`, `edit_items`, `set_costs`, `receive_stock`, `count_stock`, `record_expenses`, `view_suppliers`, `view_reports`, `view_profit`, `manage_staff`, `manage_shops`, `change_shop_settings`, `acknowledge_attention`, `choose_palette` (change the app's colour look), `choose_export_look` (change the look of exported reports), `invoices` (issue an invoice for a credit sale), `manage_price_levels` (add, rename and archive price levels, set item prices per level), `change_sale_price_level` (switch a sale's price level by hand), `view_all_shops` (see all shops together), `view_changes` (see who changed what), `manage_viewers` (add and remove viewers), `upload_stock` (upload a stock list). An unknown name is a no. Sign in, sign out and Today's selling on this phone are never gated.
+**Capabilities** (33): `sell`, `take_debt_payment`, `view_today`, `view_today_spent`, `view_owed`, `manage_customers`, `delete_records`, `add_manual_debt`, `correct_debts`, `view_items`, `edit_items`, `set_costs`, `receive_stock`, `count_stock`, `record_expenses`, `view_suppliers`, `view_reports`, `view_profit`, `manage_staff`, `manage_shops`, `change_shop_settings`, `acknowledge_attention`, `choose_palette` (change the app's colour look), `choose_export_look` (change the look of exported reports), `invoices` (issue an invoice for a credit sale), `manage_price_levels` (add, rename and archive price levels, set item prices per level), `change_sale_price_level` (switch a sale's price level by hand), `view_all_shops` (see all shops together), `view_changes` (see who changed what), `manage_viewers` (add and remove viewers), `upload_stock` (upload a stock list), `record_returns` (record a return), `undo_returns` (undo a return). An unknown name is a no. Sign in, sign out and Today's selling on this phone are never gated.
 
-**Roles:** an owner has all 31. A salesperson has `sell`, `take_debt_payment`, `view_today`, `view_owed`, `manage_customers`, `view_items`, `receive_stock` (exactly what they could do before capabilities) and `invoices`. A viewer has nine, all to look and none to change: `view_today`, `view_today_spent`, `view_owed`, `view_items`, `view_suppliers`, `view_reports`, `view_profit`, `view_all_shops`, `view_changes` (see "Owner (view only)").
+**Roles:** an owner has all 33. A salesperson has `sell`, `take_debt_payment`, `view_today`, `view_owed`, `manage_customers`, `view_items`, `receive_stock` (exactly what they could do before capabilities), `invoices` and `record_returns`. A viewer has nine, all to look and none to change: `view_today`, `view_today_spent`, `view_owed`, `view_items`, `view_suppliers`, `view_reports`, `view_profit`, `view_all_shops`, `view_changes` (see "Owner (view only)").
 
 `invoices` is asked by the app only, like the two looks: no record kind needs it, and the server never refuses a sale because it carries an `invoice_no`. Every plan allows it, `free` included.
 
@@ -354,7 +354,7 @@ and a sign-in on `…d1` answers `403 {"error": "device_revoked"}`. Each item ke
 **Session reply** (register-shop, login, change-pin, recover-owner-pin, refresh), next to `role` (kept for older phones):
 - `capabilities`: list of names the person has now, in the order above.
 - `limits`: object of the plan's limits that are set, such as `{"max_shops": 1}`; `{}` for `pilot`.
-- `planCapabilities`: list of names the shop owner's plan allows, before the role is applied, in the order above (all 31 for `pilot`). The same for a viewer.
+- `planCapabilities`: list of names the shop owner's plan allows, before the role is applied, in the order above (all 33 for `pilot`). The same for a viewer.
 - `planId`: the plan of the owner, such as `"pilot"`.
 - `profitSwitchAt`: only for a viewer, absent for everyone else (see "The switch").
 
@@ -384,7 +384,7 @@ The phone stays signed in as ONE salesperson account of the shop. The people who
 
 **Seller PIN hashing** (`shared-phone.json`): PBKDF2-HMAC-SHA256 over the 4 digits as UTF-8, 20 000 iterations, 16-byte random salt, 32-byte hash, salt and hash in standard base64 with padding (`btoa`). The phone checks the PIN itself, so it works offline; use WebCrypto (`deriveBits` with `PBKDF2`, `SHA-256`, 256 bits) or a plain JavaScript PBKDF2 where WebCrypto is missing (http during local testing). Check the code against the vectors in `shared-phone.json`. It is a convenience lock so nobody sells under another name, never an account PIN and not account security: with 10 000 PINs anyone holding the hash can find the PIN. 5 wrong tries = 1 minute wait, and the 5-minute idle lock, are on the phone.
 
-**`soldBy` on records.** An event envelope field next to `actorId`: `{ id, shopId, deviceId, actorId, soldBy, type, ... }`, the seller's user id. `actorId` stays the signed-in account and the `invalid_actor` rule is unchanged. Allowed on transaction `sale`, `installment_sale`, `installment_addon`, `income` and on `payment`; on any other record a non-null `soldBy` is `invalid`. Rules, checked against the pushing phone (the device in the token):
+**`soldBy` on records.** An event envelope field next to `actorId`: `{ id, shopId, deviceId, actorId, soldBy, type, ... }`, the seller's user id. `actorId` stays the signed-in account and the `invalid_actor` rule is unchanged. Allowed on transaction `sale`, `installment_sale`, `installment_addon`, `income`, `return`, `return_undo` and on `payment`; on any other record a non-null `soldBy` is `invalid`. Rules, checked against the pushing phone (the device in the token):
 - Absent or null is always fine: the signed-in account sold. Old phones keep working.
 - Equal to `actorId` is always fine, listed or not.
 - Anyone else must be or ever have been on that phone's seller list in this shop. A sale a person really made is never lost: it is accepted after the owner removed them from the list, after they were removed from or moved out of the shop, and after shared was switched off. The phone offers only the sellers on the list now, so a removed seller cannot make new sales on it.
@@ -392,6 +392,35 @@ The phone stays signed in as ONE salesperson account of the shop. The people who
 - A removed salesperson's own phone stays blocked from sync as before: this rule is about the person named in `soldBy`, not the signed-in account.
 - The role and plan checks are unchanged: a salesperson still cannot push owner-only kinds (`owner_only` comes first).
 Pull returns `soldBy` on every event (`null` when absent). See `batches/shared-phone-sale.json`.
+
+## Returns
+A return (2.5.0) is money and goods going back on one sale. It is a new event, `transaction` with `payload.type` `return`; the sale is never edited. Undoing it is another new event, `payload.type` `return_undo`. See `events/transaction-return.json` and `events/transaction-return-undo.json`.
+
+**Never a reversal.** Neither may carry `reversalOf` (envelope or payload), `reversalOfTransactionId` or `reversalOfCollectionId`: with any of them set the record is `invalid`. The sale is named by `saleId`.
+
+**`return` payload:**
+
+| Field | Rule |
+|---|---|
+| `saleId` | the id of the sale event, a UUID |
+| `lines_json` | a JSON string holding a list of 1 to 200 line objects (below) |
+| `offDebtPesewas` | taken off what the customer owes; whole, 0 or more |
+| `paidBackPesewas` | money handed back; whole, 0 or more |
+| `paidBackMethod` | `cash` or `momo`; required when `paidBackPesewas` is above 0, else absent, null or one of the two |
+| `customerId`, `debtId` | UUIDs, required when `offDebtPesewas` is above 0 |
+| `signedAmountPesewas` | exactly minus `offDebtPesewas` (0 when nothing comes off a debt), so balances move as everywhere |
+
+**A line** of `lines_json`: `lineIndex` (its position in the sale's `items_json`, whole, 0 or more), `productId` (a UUID, or null for a line without an item, such as "Other amount"), `quantityMilli` (whole, 1 to 1,000,000,000, else `invalid_quantity`), `refundPesewas` (whole, 0 or more) and `destination`, `shelf` or `damaged` (required for an item; may be absent when `productId` is null). The `refundPesewas` of all lines add up to exactly `offDebtPesewas + paidBackPesewas`, else `invalid`.
+
+**No costs.** A key with `cost` in its name, anywhere in a `return` or `return_undo` payload or its lines, is `invalid`. Profit is worked out from the cost on the sale's own line.
+
+**`return_undo` payload:** `type`, `returnId` (the return's event id) and `saleId`, and no other field. It carries no money: the app leaves the undone return out of every figure.
+
+**The server checks shape and rights only, never a business rule.** It does not look at the sale, at earlier returns, at the age of the sale or at any setting, so a return of too many pieces, an old sale or an unknown sale is accepted: the money has been handed back, and a refusal would lose the record of it. The same record is accepted again on a retry, and in a restore in any order, also before its sale. The app enforces the rules.
+
+**Who may push:** `return` needs `record_returns` (owner and salesperson), `return_undo` needs `undo_returns` (owner only; a salesperson gets `owner_only`). `soldBy` is allowed on both. Every role that pulls receives both kinds as they were pushed.
+
+**Settings.** The `shop` thing carries `returnsSalespersonsAllowed` (boolean; the app treats absent as `false`) and `returnsDays` (whole number; absent is 14). The server keeps and returns them like `requireItems`: pushed by the owner only, merged by field clock, not validated and not enforced.
 
 ## Rules
 - Objects or arrays in known text fields make the sync record `invalid` (decision 27). The fields are customer `name` and `phone`, debt `customerName` and `phone`, product and supplier `name`, transaction `customer_name`, `customer_phone` and `note` (including expense notes), payment `customer_name`, and `name` in each `items_json` line. Null and missing fields keep their existing behavior.
@@ -451,6 +480,8 @@ An owner may push everything (within the plan). A viewer may push nothing: the w
 | thing `customer`, `debt` | yes, except deleting, restoring a tombstone, or changing the `customerId` of a stored debt (decision 26) |
 | transaction `expense` (money spent, stock on credit), `supplier_payment` | no |
 | transaction `manual_debt`, `debt_adjustment`, `income_reversal` | no |
+| transaction `return` (see "Returns") | yes; whether the app offers it is the shop's `returnsSalespersonsAllowed` |
+| transaction `return_undo` | no |
 | `stockEvent` kind `count`, `adjust` | no |
 | `attentionAck` | no |
 | thing `product` (prices and everything else), `supplier`, `shop`, `priceLevel`, `itemPrice` | no |

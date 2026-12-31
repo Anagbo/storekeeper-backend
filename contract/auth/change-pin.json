@@ -19,7 +19,7 @@
     "userId": "8c3e9b1a-4d2f-47a6-b5e0-92c17f3d6e41",
     "name": "Kofi Boateng",
     "role": "salesperson",
-    "capabilities": ["sell", "take_debt_payment", "view_today", "view_owed", "manage_customers", "view_items", "receive_stock", "invoices"],
+    "capabilities": ["sell", "take_debt_payment", "view_today", "view_owed", "manage_customers", "view_items", "receive_stock", "invoices", "record_returns"],
     "limits": {},
     "planCapabilities": ["sell", "take_debt_payment", "view_today", "view_today_spent", "view_owed", "manage_customers", "delete_records", "add_manual_debt", "correct_debts", "view_items", "edit_items", "set_costs", "receive_stock", "count_stock", "record_expenses", "view_suppliers", "view_reports", "view_profit", "manage_staff", "manage_shops", "change_shop_settings", "acknowledge_attention", "choose_palette", "choose_export_look", "invoices"],
     "planId": "pilot",
